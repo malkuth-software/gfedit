@@ -1,0 +1,7 @@
+{
+  "format": "gui-forms-theme/1",
+  "name": "pocket-reference",
+  "version": "0.1.0",
+  "engine": ">=0.3",
+  "sheet": {"path": "pocket_reference.theme.css", "sha256": "f15de55ff6a942d776e6c9f933d502b79ae121a604e8f1303ba19de935b774ce"}
+}

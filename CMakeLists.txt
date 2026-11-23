@@ -398,3 +398,9 @@ add_custom_target(swiftedit-check
 if(NOTEPAD_BUILD_UI)
   add_dependencies(swiftedit-check swiftedit-app swiftedit-idle-probe)
 endif()
+
+# Pocket Reference, the second program from this tree (reference/).
+option(POCKET_REFERENCE "Build Pocket Reference" ON)
+if(POCKET_REFERENCE AND NOTEPAD_BUILD_UI)
+  add_subdirectory(reference)
+endif()
