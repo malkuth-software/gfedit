@@ -6,6 +6,8 @@ gui_forms/
 .ccache/
 __pycache__/
 /template_harness/
+# The devkit checkout the harness is moved out of (.github/actions/harness-checkout).
+/.devkit/
 /notes/
 /notes-*/
 /projects/

@@ -1,9 +1,8 @@
-# The template_harness commit SwiftEdit builds with. It must equal the
-# GUI.Forms pin's gui_forms/harness.lock: GUI.Forms' tools forward to the
-# harness checked out beside it (template_harness/ at this root), and
-# tools/prepare_dependencies.py refuses a mismatch.
-# Set to gui_forms/harness.lock at checkpoint/2026-11-15-cp32 (#483); confirm it still
-# equals that file at the merged GUI.Forms main commit.
+# PLACEHOLDER: no gui_forms_devkit commit is published yet. Bump this to the
+# devkit commit that carries the harness (harness/harness/lock.py bump) before
+# merging; .github/actions/harness-checkout refuses the all-zero commit.
+# SwiftEdit builds with the devkit harness (gui_forms_devkit/harness/), checked out
+# by that action at ./template_harness; its project file is harness.toml here.
 [harness]
-repository = "malkuth-software/template_harness"
-commit = "88c035cab1fec002c05e228a6d2515fc9a00bc3d"
+repository = "malkuth-software/gui_forms_devkit"
+commit = "0000000000000000000000000000000000000000"
