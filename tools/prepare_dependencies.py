@@ -1,4 +1,11 @@
-"""Build public installed packages using the standalone GUI.Forms cache contract."""
+"""Fetch the prebuilt GUI.Forms SDK at the pin and restore its published compiler cache.
+
+SwiftEdit never builds GUI.Forms: the devkit harness (template_harness/, checked out by
+.github/actions/harness-checkout or the bootstrap) resolves ci/dependencies.json's revision
+to its build-<revision> release (resolve_gui_forms.py resolve --revision, the major and
+platforms from devkit.toml) and unpacks that release's gui-forms-sdk-<platform>.tar.gz at
+the fixed path .sdk/gui-forms-sdk, which Build-Native.py configures against.
+"""
 from __future__ import annotations
 import argparse
 import hashlib
@@ -9,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import tomllib
 from typing import BinaryIO
 
 ROOT: Path = Path(__file__).resolve().parents[1]
@@ -24,19 +30,6 @@ def digest(path: Path) -> str:
     with path.open('rb') as stream:
         result: str = hashlib.file_digest(stream, 'sha256').hexdigest()
     return result
-
-
-def source(path: Path, repository: str, revision: str) -> None:
-    if not path.exists():
-        run(['git', 'clone', '--filter=blob:none', '--no-checkout', 'https://github.com/' + repository + '.git', str(path)])
-        run(['git', '-C', str(path), 'checkout', '--detach', revision])
-    actual: str = subprocess.check_output(['git', '-C', str(path), 'rev-parse', 'HEAD'], text=True).strip()
-    dirty: str = subprocess.check_output(['git', '-C', str(path), 'status', '--porcelain', '--untracked-files=no'], text=True)
-    if dirty:
-        raise RuntimeError('Dependency checkout is not the clean pinned source: ' + str(path))
-    if actual != revision:
-        run(['git', '-C', str(path), 'fetch', 'origin', revision])
-        run(['git', '-C', str(path), 'checkout', '--detach', revision])
 
 
 def import_cache(archive: Path, destination: Path, expected: str, repository: str, revision: str,
@@ -76,7 +69,7 @@ def import_cache(archive: Path, destination: Path, expected: str, repository: st
 def restore_cache(platform: str, lock: dict) -> None:
     expected: str | None = lock['cache_sha256'].get(platform)
     if expected is None:
-        print('No reviewed provider cache digest for ' + platform + '; compiling pinned source.', flush=True)
+        print('No reviewed provider cache digest for ' + platform + '; building without imported objects.', flush=True)
         return
     download: Path = ROOT / '.build/cache-import' / lock['revision']
     download.mkdir(parents=True, exist_ok=True)
@@ -86,26 +79,33 @@ def restore_cache(platform: str, lock: dict) -> None:
             'gh', 'release', 'download', 'build-' + lock['revision'], '--repo', lock['repository'],
             '--pattern', archive.name, '--dir', str(download)], check=False)
         if result.returncode:
-            print('Provider cache unavailable; compiling pinned source without imported objects.', flush=True)
+            print('Provider cache unavailable; building without imported objects.', flush=True)
             return
     import_cache(archive, ROOT, expected, lock['repository'], lock['revision'], platform)
     print('Verified provider compiler cache imported for ' + platform, flush=True)
 
 
-def prepare_runtime(gui: Path, jobs: str) -> None:
+# The devkit harness, at the commit harness.lock pins, and the SDK's fixed path.
+HARNESS: Path = ROOT / 'template_harness/harness'
+SDK_PREFIX: Path = ROOT / '.sdk/gui-forms-sdk'
+SDK_MODE: str = 'prebuilt-sdk'
+
+
+def prepare_runtime(harness: Path, jobs: str) -> None:
+    """The macOS 14 LLVM runtime: the restored one when it validates, else built by the harness's fallback."""
     runtime: Path = ROOT / '.build/toolchain/llvm-22.1.8-macos14'
     os.environ['GUI_FORMS_LLVM_RUNTIME'] = str(runtime)
-    validator: list[str] = [sys.executable, str(gui / 'tools/macos_runtime_manifest.py'), str(runtime)]
+    validator: list[str] = [sys.executable, str(harness / 'macos_runtime_manifest.py'), str(runtime)]
     check: subprocess.CompletedProcess = subprocess.run(validator, check=False)
     if check.returncode:
         # Only the owned generated prefix may be replaced after failed validation.
         if not runtime.resolve().is_relative_to(ROOT.resolve()):
             raise RuntimeError('Runtime prefix resolves outside the workspace')
         shutil.rmtree(runtime, ignore_errors=True)
-        run([sys.executable, str(gui / 'tools/build_macos_runtimes.py'), '--work',
+        run([sys.executable, str(harness / 'build_macos_runtimes.py'), '--work',
              str(ROOT / '.build/llvm-runtimes'), '--prefix', str(runtime), '--jobs', jobs])
         run(validator)
-    run([sys.executable, str(gui / 'tools/audit_macos_minimum.py'), str(runtime / 'lib')])
+    run([sys.executable, str(harness / 'audit_macos_minimum.py'), str(runtime / 'lib')])
 
 
 # Local builds only: SWIFTEDIT_LOCKSTEP names the machine's lockstep record
@@ -160,44 +160,28 @@ def main() -> None:
             parser.error('a lockstep build fetches and restores nothing')
         prepare_lockstep(lockstep, arguments.platform)
         return
-    gui: Path = ROOT / 'gui_forms'
-    source(gui, lock['repository'], lock['revision'])
-    # GUI.Forms' build tools forward to template_harness, which they look for
-    # beside the checkout (gui_forms/tools/harness_link.py): here, at the root,
-    # at SwiftEdit's harness.lock, which must equal the GUI.Forms pin's.
-    harness_lock: dict = tomllib.loads((ROOT / 'harness.lock').read_text(encoding='utf-8'))
-    provider_harness: dict = tomllib.loads((gui / 'harness.lock').read_text(encoding='utf-8'))
-    if harness_lock['harness'] != provider_harness['harness']:
-        raise ValueError('harness.lock differs from gui_forms/harness.lock at the GUI.Forms pin')
-    source(ROOT / 'template_harness', harness_lock['harness']['repository'], harness_lock['harness']['commit'])
+    if not (HARNESS / 'resolve_gui_forms.py').is_file():
+        raise RuntimeError('The devkit harness is not at ' + str(HARNESS) + '; check out harness.lock\'s commit there '
+                           '(.github/actions/harness-checkout, or the devkit bootstrap)')
+    resolver: str = str(HARNESS / 'resolve_gui_forms.py')
+    run([sys.executable, '-B', resolver, 'resolve', '--devkit', str(ROOT / 'devkit.toml'), '--workspace', str(ROOT),
+         '--revision', lock['revision']])
+    run([sys.executable, '-B', resolver, 'fetch', '--platform', arguments.platform, '--workspace', str(ROOT)])
     if arguments.restore_cache:
         restore_cache(arguments.platform, lock)
     if arguments.fetch_only:
         return
-    jobs: str = str(arguments.jobs)
     if arguments.platform == 'macos-arm64':
-        prepare_runtime(gui, jobs)
-    build: Path = ROOT / ('.build/native-' + arguments.platform)
-    sdk: Path = build / 'sdk'
-    gui_sdk: Path = sdk / 'gui-forms-sdk'
-    os.environ['CCACHE_DIR'] = str(ROOT / '.ccache')
-    os.environ['CCACHE_BASEDIR'] = str(ROOT)
-    os.environ['CCACHE_COMPILERCHECK'] = 'content'
-    os.environ['CMAKE_C_COMPILER_LAUNCHER'] = 'ccache'
-    os.environ['CMAKE_CXX_COMPILER_LAUNCHER'] = 'ccache'
-    os.environ['CMAKE_OBJCXX_COMPILER_LAUNCHER'] = 'ccache'
-    # GUI.Forms' own SDK build: the CI configuration with every optional
-    # component, the renderer and the text sources from stx at its stx.lock
-    # commit, and the stx packages (stx_rtf2md among them) installed into the
-    # same prefix.
-    run([sys.executable, '-B', str(gui / 'tools/build_sdk.py'), '--target', arguments.platform,
-         '--prefix', str(gui_sdk), '--features', 'all', '--jobs', jobs, '--work', str(build / 'gui-forms')])
+        prepare_runtime(HARNESS, str(arguments.jobs))
+    # Build-Native.py reads the prefix from here; the SDK carries the stx
+    # packages (stx_rtf2md among them) beside GUI.Forms.
+    sdk: Path = ROOT / ('.build/native-' + arguments.platform) / 'sdk'
+    sdk.mkdir(parents=True, exist_ok=True)
     manifest: dict = {'provider_revision': lock['revision'],
-        'stx_rtf2md_revision': lock['revision'],
-        'platform': arguments.platform, 'dependency_mode': 'pinned-source-public-installed-targets',
+        'stx_rtf2md_revision': lock['revision'], 'gui_forms_prefix': str(SDK_PREFIX),
+        'platform': arguments.platform, 'dependency_mode': SDK_MODE,
         'compiler': subprocess.check_output(['clang', '--version'], text=True).strip()}
     (sdk / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-
 
 if __name__ == '__main__':
     main()

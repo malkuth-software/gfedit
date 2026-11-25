@@ -120,8 +120,10 @@ def main() -> None:
                 or manifest.get('stx_rtf2md_revision') != dependencies['revision']
                 or manifest['platform'] != arguments.platform):
             raise RuntimeError('Installed packages differ from the dependency lock')
-        gui = sdk / 'gui-forms-sdk'
-        toolchain = Path('gui_forms/cmake/llvm22.cmake').resolve()
+        if manifest.get('dependency_mode') != 'prebuilt-sdk':
+            raise RuntimeError('The packages are not the prebuilt SDK; run prepare_dependencies.py')
+        gui = Path(manifest['gui_forms_prefix'])
+        toolchain = Path('template_harness/harness/cmake/llvm22.cmake').resolve()
         os.environ['CCACHE_DIR'] = str(Path('.ccache').resolve())
         if arguments.platform == 'macos-arm64':
             os.environ['GUI_FORMS_LLVM_RUNTIME'] = str(Path('.build/toolchain/llvm-22.1.8-macos14').resolve())
@@ -148,7 +150,8 @@ def main() -> None:
     if arguments.package_only:
         if lockstep:
             raise RuntimeError('A lockstep build is never packaged')
-        package_build(arguments, build, sdk)
+        # The packagers read <sdk>/gui-forms-sdk: the prebuilt SDK's fixed path is .sdk/gui-forms-sdk.
+        package_build(arguments, build, gui.parent)
         return
     run(['ctest', '--test-dir', str(build), '--output-on-failure', '--timeout', '60'])
     if arguments.sanitize:
@@ -266,7 +269,7 @@ def main() -> None:
         raise
     finally:
         (navigation_evidence / 'receipt.json').write_text(json.dumps(navigation_receipt, indent=2) + '\n', encoding='utf-8')
-    package_build(arguments, build, sdk)
+    package_build(arguments, build, gui.parent)
 
 
 def package_build(arguments: argparse.Namespace, build: Path, sdk: Path) -> None:

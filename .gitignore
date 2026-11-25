@@ -12,3 +12,5 @@ __pycache__/
 /notes-*/
 /projects/
 /.ci/
+# The prebuilt GUI.Forms SDK (tools/prepare_dependencies.py, resolve_gui_forms.py fetch).
+/.sdk/

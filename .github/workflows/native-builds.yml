@@ -40,6 +40,7 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tests -p test_publication.py
           python3 -B -m unittest discover -s tests -p test_package_imports.py
+          python3 -B -m unittest discover -s tests -p test_prebuilt_sdk.py
       - name: Select one tested publication version
         id: version
         env:
@@ -78,18 +79,22 @@ jobs:
       CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v4
+      # The devkit harness at harness.lock's commit, at template_harness/: its
+      # resolver fetches the prebuilt GUI.Forms SDK, and its tools restore the
+      # toolchain and runtimes. SwiftEdit never builds GUI.Forms.
+      - uses: ./.github/actions/harness-checkout
       # Windows builds with GUI.Forms' published CLANG64 toolchain (LLVM
       # 22.1.8, with the same packages SwiftEdit installed before); the MSYS2
       # mirrors carry only the current LLVM. Restoring it needs Python 3.14
-      # (stdlib zstd) and the pinned GUI.Forms tools, so on Windows the
-      # providers are fetched first, from bash, before any msys2 step.
+      # (stdlib zstd), so on Windows the SDK and cache are fetched first, from
+      # bash, before any msys2 step.
       - uses: actions/setup-python@v5
         id: toolchain-python
         if: runner.os == 'Windows'
         with:
           python-version: '3.14'
           update-environment: false
-      - name: Fetch pinned providers and import verified GUI.Forms cache on Windows
+      - name: Fetch the prebuilt GUI.Forms SDK and import its verified cache on Windows
         if: runner.os == 'Windows'
         shell: bash
         env:
@@ -107,7 +112,7 @@ jobs:
           TOOLCHAIN_PYTHON: ${{ steps.toolchain-python.outputs.python-path }}
         # The harness reads the toolchain from its project file's [toolchain]
         # repository: GUI.Forms' own releases.
-        run: '"$TOOLCHAIN_PYTHON" gui_forms/tools/windows_toolchain.py restore'
+        run: '"$TOOLCHAIN_PYTHON" template_harness/harness/windows_toolchain.py restore'
       - name: Install macOS LLVM 22
         if: runner.os == 'macOS'
         run: |
@@ -123,13 +128,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-22 cmake ninja-build generate-ninja ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libatk1.0-dev libatk-bridge2.0-dev xvfb xauth patchelf dpkg-dev
           echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
-      - name: Fetch pinned providers and import verified GUI.Forms cache
+      - name: Fetch the prebuilt GUI.Forms SDK and import its verified cache
         if: runner.os != 'Windows'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -B tools/prepare_dependencies.py --platform ${{ matrix.platform }} --restore-cache --fetch-only
       # GUI.Forms links the harness's static LLVM 22.1.8 runtime on Linux (one
-      # module, GUI.Forms 2026-11-15; gui_forms/cmake/llvm22.cmake refuses a
+      # module, GUI.Forms 2026-11-15; template_harness/harness/cmake/llvm22.cmake refuses a
       # build without GUI_FORMS_LLVM_RUNTIME): restore it, or build it with the
       # packages' clang 22 as GUI.Forms' own CI does.
       - name: Select the Linux LLVM runtime
@@ -163,7 +168,7 @@ jobs:
           python3 template_harness/harness/macos_runtime_manifest.py "$GUI_FORMS_LLVM_RUNTIME"
       - name: Identify the shared compiler and SDK contract
         id: compiler
-        run: python -B gui_forms/tools/compiler_identity.py
+        run: python -B template_harness/harness/compiler_identity.py
       - uses: actions/cache/restore@v4
         id: objects
         with:

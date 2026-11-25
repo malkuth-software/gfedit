@@ -1,6 +1,6 @@
 param(
     [string]$Toolchain = $(if ($env:SWIFTEDIT_TOOLCHAIN) { $env:SWIFTEDIT_TOOLCHAIN } else { Split-Path (Get-Command clang -ErrorAction Stop).Source }),
-    [string]$GuiSdk = (Join-Path $PSScriptRoot '../.build/native-windows-x64/sdk/gui-forms-sdk'),
+    [string]$GuiSdk = (Join-Path $PSScriptRoot '../.sdk/gui-forms-sdk'),
     [string]$BuildDirectory = '',
     [string]$StageDirectory = '',
     [switch]$NativeTests
@@ -50,7 +50,7 @@ try {
     $sdkFingerprint = Get-SdkFingerprint
     $stamp = Join-Path $build 'sdk-fingerprint.txt'
     $nativeFlag = if ($NativeTests) { 'ON' } else { 'OFF' }
-    & "$Toolchain/cmake.exe" -S $repo -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release '-DNOTEPAD_BUILD_UI=ON' "-DNOTEPAD_NATIVE_TESTS=$nativeFlag" "-DCMAKE_PREFIX_PATH=$GuiSdk" "-DCMAKE_TOOLCHAIN_FILE=$repo/gui_forms/cmake/llvm22.cmake" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+    & "$Toolchain/cmake.exe" -S $repo -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release '-DNOTEPAD_BUILD_UI=ON' "-DNOTEPAD_NATIVE_TESTS=$nativeFlag" "-DCMAKE_PREFIX_PATH=$GuiSdk" "-DCMAKE_TOOLCHAIN_FILE=$repo/template_harness/harness/cmake/llvm22.cmake" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
     if ($LASTEXITCODE) { throw 'Configure failed' }
     & "$Toolchain/cmake.exe" --build $build --parallel 2
     if ($LASTEXITCODE) { throw 'Build failed' }

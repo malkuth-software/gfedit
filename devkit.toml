@@ -1,0 +1,11 @@
+# SwiftEdit's GUI.Forms pin for the devkit harness's resolver
+# (template_harness/harness/resolve_gui_forms.py, the format of gui_forms_devkit's
+# devkit.toml). tools/prepare_dependencies.py resolves ci/dependencies.json's
+# revision exactly (--revision), so this file names only the major, the oldest
+# 1.x whose API SwiftEdit uses, and the platforms a build must carry.
+[gui_forms]
+repository = "malkuth-software/gui_forms"
+major = 1
+minimum = "1.0.3"
+channel = "main"
+platforms = ["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"]
