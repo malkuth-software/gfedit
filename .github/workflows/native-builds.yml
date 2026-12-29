@@ -75,6 +75,10 @@ jobs:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
       CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+      # The harness's project file (harness/project.py: the Linux package
+      # profile, the Windows tools) and the workspace root it builds in.
+      HARNESS_WORKSPACE: ${{ github.workspace }}
+      HARNESS_PROJECT: ${{ github.workspace }}/template_harness/projects/swiftedit.toml
     steps:
       - uses: actions/checkout@v4
       # The pinned providers first, on every host: prepare_dependencies.py
@@ -99,9 +103,6 @@ jobs:
       - name: Restore the pinned Windows tools
         if: runner.os == 'Windows'
         uses: ./template_harness/.github/actions/windows-tools
-        env:
-          HARNESS_WORKSPACE: ${{ github.workspace }}
-          HARNESS_PROJECT: ${{ github.workspace }}/template_harness/projects/swiftedit.toml
       # Our own LLVM package (harness/pinned_toolchain.py: llvm-23.1.7-gf1-macos-arm64 from
       # malkuth-software/toolchain-cache, pinned by SHA-256 in harness/toolchain.lock),
       # from actions/cache keyed on its SHA-256: fetched only on a miss.
@@ -130,6 +131,20 @@ jobs:
         with:
           path: ${{ steps.pinned-toolchain-key.outputs.path }}
           key: ${{ steps.pinned-toolchain-key.outputs.key }}
+      # The project file's [linux_packages.app] and the pinned LLVM release
+      # archive (harness/install_linux_ci_packages.sh); the downloaded packages
+      # are kept per runner image.
+      - name: Name the Linux package cache
+        id: linux-image
+        if: runner.os == 'Linux'
+        run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: linux-packages
+        if: runner.os == 'Linux'
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: swiftedit-debs-v1-app-${{ runner.arch }}-${{ hashFiles('template_harness/harness/install_linux_ci_packages.sh', 'template_harness/projects/swiftedit.toml') }}-${{ steps.linux-image.outputs.image }}
+          restore-keys: swiftedit-debs-v1-app-${{ runner.arch }}-${{ hashFiles('template_harness/harness/install_linux_ci_packages.sh', 'template_harness/projects/swiftedit.toml') }}-
       # The pinned LLVM (harness/linux_llvm.py), trimmed to what builds read, from
       # actions/cache keyed on the archive's sha256 and the trim recipe: a job
       # downloads the 1.2 GB archive only on a miss, and install reuses a hit
@@ -148,11 +163,7 @@ jobs:
           key: ${{ steps.linux-llvm-key.outputs.key }}
       - name: Install Linux LLVM 23 and native libraries
         if: runner.os == 'Linux'
-        run: |
-          python3 template_harness/harness/linux_llvm.py install
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build generate-ninja ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libatk1.0-dev libatk-bridge2.0-dev xvfb xauth patchelf dpkg-dev
-          echo /usr/lib/llvm-23/bin >> "$GITHUB_PATH"
+        run: sh template_harness/harness/install_linux_ci_packages.sh app "$RUNNER_TEMP/apt-archives"
       - uses: actions/cache/save@v4
         if: (runner.os == 'Linux') && steps.linux-llvm-key.outputs.key != '' && steps.linux-llvm.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         with:
@@ -181,6 +192,11 @@ jobs:
             python3 template_harness/harness/build_linux_runtimes.py --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$GUI_FORMS_LLVM_RUNTIME" --jobs 4
           fi
           python3 template_harness/harness/linux_runtime_manifest.py "$GUI_FORMS_LLVM_RUNTIME"
+      - uses: actions/cache/save@v4
+        if: runner.os == 'Linux' && github.event_name == 'push' && steps.linux-packages.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: ${{ steps.linux-packages.outputs.cache-primary-key }}
       # No GUI.Forms release publishes the macOS 14 runtime for a checkpoint
       # commit (only tested main builds publish one): build it with the harness,
       # as GUI.Forms' own CI does, when the restore above found none.
@@ -193,20 +209,25 @@ jobs:
           python3 template_harness/harness/macos_runtime_manifest.py "$GUI_FORMS_LLVM_RUNTIME"
       - name: Identify the shared compiler and SDK contract
         id: compiler
-        run: python -B gui_forms/tools/compiler_identity.py
+        run: python -B template_harness/harness/compiler_identity.py
       # Windows builds x86_64-pc-windows-msvc on STXlib's own runtime, as
       # GUI.Forms 1.0.6 does (no MinGW runtime, Visual C++ tools or Windows
       # SDK): GUI.Forms' tools/own_runtime.py builds static libc++ 23.1.7 and
       # STXlib's C and Windows runtime from the STXlib commit its stx pin
       # names, and sets the toolchain's three locations in the environment,
       # which the SDK build and SwiftEdit's configure read. Cached per pin and
-      # recipe, with the key GUI.Forms' CI uses.
+      # recipe, with the key GUI.Forms' CI uses: the compiler and the digest of
+      # the stamp own_runtime.py writes (the STXlib commit and the recipe).
+      - name: Key the own runtime
+        id: own-runtime-key
+        if: runner.os == 'Windows'
+        run: python gui_forms/tools/own_runtime.py key --github-output
       - uses: actions/cache/restore@v4
         id: own-runtime
         if: runner.os == 'Windows'
         with:
           path: .ci/own-runtime
-          key: gui-own-runtime-v1-${{ steps.compiler.outputs.identity }}-${{ hashFiles('gui_forms/stx.lock', 'gui_forms/tools/own_runtime.py', 'gui_forms/cmake/llvm-windows-msvc.cmake', 'gui_forms/cmake/llvm-windows-msvc-own.cmake') }}
+          key: gui-own-runtime-v2-${{ steps.compiler.outputs.identity }}-${{ steps.own-runtime-key.outputs.key }}
       - name: Build STXlib's own runtime and libc++ for the Windows target
         id: own-runtime-build
         if: runner.os == 'Windows'
