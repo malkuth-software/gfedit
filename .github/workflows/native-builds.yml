@@ -35,6 +35,7 @@ jobs:
       publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
+        id: checkout
       - name: Test publication and installer contracts
         run: |
           python3 -B -m unittest discover -s tests -p test_publication.py
@@ -43,8 +44,10 @@ jobs:
       # The std:: weak-spots S1 rules with their shrink-only allowance
       # (tools/std_rules.toml).
       - name: Check the standard-library rules
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 -I tools/check_std_rules.py --config tools/std_rules.toml
       - name: Select one tested publication version
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         id: version
         env:
           PUBLISH_REQUESTED: ${{ inputs.publish }}
@@ -266,10 +269,10 @@ jobs:
           key: ${{ steps.objects.outputs.cache-primary-key }}
       # Compile-only release CI (2026-11-17): package without ctest or the benchmarks.
       - name: Package Windows or macOS
-        if: runner.os != 'Linux'
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && (runner.os != 'Linux') }}
         run: python -B tools/Build-Native.py --platform ${{ matrix.platform }} --package-only --installers
       - name: Package Linux with an owned virtual display
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && (runner.os == 'Linux') }}
         run: xvfb-run -a python -B tools/Build-Native.py --platform ${{ matrix.platform }} --package-only --installers
       - name: Upload platform dogfood download
         uses: actions/upload-artifact@v4
