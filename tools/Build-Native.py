@@ -45,7 +45,13 @@ def sha256(path: Path) -> str:
     return result
 
 
-HARNESS_TOOLCHAIN: Path = Path('.devkit/harness/harness/cmake/llvm.cmake')
+# The checkout every path is spelled from: SWIFTEDIT_ROOT when set (the macOS
+# cross build's fixed root, /tmp/macos-nuc/src, a link to the checkout, kept
+# unresolved so that the paths CMake records are the ones the Mac unpacks to),
+# else the current directory.
+ROOT: Path = Path(os.environ.get('SWIFTEDIT_ROOT') or os.path.abspath('.'))
+HARNESS_TOOLCHAIN: Path = ROOT / '.devkit/harness/harness/cmake/llvm.cmake'
+
 
 
 def toolchain_options(toolchain: str, cmake_options: str) -> list[str]:
@@ -55,7 +61,7 @@ def toolchain_options(toolchain: str, cmake_options: str) -> list[str]:
     settings: list[str] = cmake_options.split()
     if not toolchain and any(option.startswith('-DCMAKE_TOOLCHAIN_FILE=') for option in settings):
         return settings
-    path: Path = Path(toolchain) if toolchain else HARNESS_TOOLCHAIN.resolve()
+    path: Path = Path(toolchain) if toolchain else HARNESS_TOOLCHAIN
     if not path.is_file():
         raise RuntimeError('No toolchain file ' + str(path) + ': check the devkit harness out at .devkit/ '
                            '(harness.lock) or name one with --toolchain')
@@ -133,18 +139,18 @@ def main() -> None:
     if arguments.sanitize and (arguments.installers or arguments.test_package_only or arguments.package_only):
         parser.error('a sanitized build is tested, never packaged')
     tree: str = 'app' + ('-sanitize' if arguments.sanitize else '')
-    build: Path = Path('.build/native-' + arguments.platform + '/' + tree).resolve()
-    sdk: Path = Path('.sdk').resolve()
+    build: Path = ROOT / '.build' / ('native-' + arguments.platform) / tree
+    sdk: Path = ROOT / '.sdk'
     gui: Path = sdk / 'gui-forms-sdk'
-    record: dict[str, object] = resolved_record.read(Path('.').resolve())
+    record: dict[str, object] = resolved_record.read(ROOT)
     if not (gui / 'lib').is_dir():
         raise RuntimeError('No GUI.Forms SDK at ' + str(gui) + ': run resolve_gui_forms.py fetch')
-    os.environ['CCACHE_DIR'] = str(Path('.ccache').resolve())
+    os.environ['CCACHE_DIR'] = str(ROOT / '.ccache')
     # The SDK prefix carries the stx packages beside GUI.Forms.
     prefix: str = str(gui)
     lock: dict = {'provider_revision': record['revision']}
     os.environ['PATH'] = str(gui / 'bin') + os.pathsep + os.environ['PATH']
-    os.environ['CCACHE_BASEDIR'] = str(Path('.').resolve())
+    os.environ['CCACHE_BASEDIR'] = str(ROOT)
     os.environ['CCACHE_COMPILERCHECK'] = 'content'
     native_tests: bool = not arguments.sanitize and not arguments.host_tools
     configuration: list[str] = ['-DCMAKE_BUILD_TYPE=Release']
@@ -153,8 +159,8 @@ def main() -> None:
     if not (arguments.test_package_only or arguments.package_only):
         toolchain: list[str] = toolchain_options(arguments.toolchain, arguments.cmake_options)
         if arguments.host_tools:
-            toolchain.append('-DGUI_FORMS_HOST_TOOLS_DIR=' + Path(arguments.host_tools).resolve().as_posix())
-        run(['cmake', '-S', '.', '-B', str(build), '-G', 'Ninja'] + configuration + [
+            toolchain.append('-DGUI_FORMS_HOST_TOOLS_DIR=' + (ROOT / arguments.host_tools).as_posix())
+        run(['cmake', '-S', str(ROOT), '-B', str(build), '-G', 'Ninja'] + configuration + [
              '-DSWIFTEDIT_RELEASE_VERSION=' + project_version(),
              '-DCMAKE_PREFIX_PATH=' + prefix, '-DNOTEPAD_NATIVE_TESTS=' + ('ON' if native_tests else 'OFF'),
              *toolchain,

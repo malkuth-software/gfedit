@@ -206,8 +206,9 @@ jobs:
       - name: Fetch the host tools and the macOS SDK
         run: |
           python -B "$DEVKIT_HARNESS/resolve_gui_forms.py" fetch --platform linux-x64 --workspace .
-          rm -rf .sdk/host-gui-forms-sdk
-          mv .sdk/gui-forms-sdk .sdk/host-gui-forms-sdk
+          rm -rf .build/host-sdk
+          mkdir -p .build
+          mv .sdk/gui-forms-sdk .build/host-sdk
           python -B "$DEVKIT_HARNESS/resolve_gui_forms.py" fetch --platform macos-arm64 --workspace .
       - name: Name the resolved revision
         id: resolved
@@ -225,21 +226,17 @@ jobs:
           restore-keys: |
             swiftedit-objects-v2-macos-arm64-cross-${{ steps.setup.outputs.identity }}-${{ steps.resolved.outputs.short }}-
             swiftedit-objects-v2-macos-arm64-cross-${{ steps.setup.outputs.identity }}-
+      # Through the fixed root (SWIFTEDIT_ROOT, /tmp/macos-nuc/src), so the
+      # paths the tree records are the ones the Mac unpacks to. The cross
+      # options name their toolchain file; the linux-x64 SDK's tools run here.
       - name: Compile SwiftEdit for macOS
         id: compile
         env:
           SWIFTEDIT_TOOLCHAIN_OPTIONS: ${{ steps.cross.outputs.cmake-options }}
         run: |
           ccache --zero-stats
-          # The cross options name their toolchain file; Build-Native.py takes it from them.
-          python -B tools/Build-Native.py --platform macos-arm64 --build-only --jobs 4 \
-            --host-tools .sdk/host-gui-forms-sdk/bin
-      # Every linked Mach-O must list each function offset once in its
-      # __unwind_info (harness/harness/check_unwind_unique.py,
-      # harness/docs/patched-linker.md); also after a failed build.
-      - name: Check the macOS unwind tables
-        if: ${{ !cancelled() && steps.compile.outcome != 'skipped' }}
-        run: python -B "$DEVKIT_HARNESS/check_unwind_unique.py" .build/native-macos-arm64/app
+          cd "$SWIFTEDIT_ROOT"
+          python -B tools/Build-Native.py --platform macos-arm64 --build-only --jobs 4 --host-tools .build/host-sdk
       - name: Report compiler cache statistics
         if: always()
         run: ccache --show-stats --verbose
@@ -248,21 +245,19 @@ jobs:
         with:
           path: .ccache
           key: ${{ steps.objects.outputs.cache-primary-key }}
-      # What the Mac packages: the built tree without objects or archives, the
-      # runtimes' notices and libraries, the SDK's notices and fonts, and the
-      # resolved record.
+      # What the Mac packages, without objects or static archives
+      # (macos_cross.py pack): the built tree, the SDK (its notices and fonts),
+      # the runtimes, the devkit harness (the unwind check) and the resolved record.
       - name: Pack the macOS build for the Mac
-        run: |
-          mkdir -p .sdk/gui-forms-sdk/lib
-          tar --exclude='*.o' --exclude='*.a' --exclude='.ninja_deps' --exclude='.ninja_log' \
-            -czf "$RUNNER_TEMP/macos-build.tar.gz" \
-            .build/native-macos-arm64/app .build/toolchain/llvm-23.1.7-macos14 \
-            .sdk/gui-forms-sdk/share .ci/gui_forms-resolved.json
+        run: >-
+          python -B gui_forms/tools/macos_cross.py pack --out "$RUNNER_TEMP/macos-build.tar"
+          .build/native-macos-arm64/app .sdk/gui-forms-sdk .build/toolchain/llvm-23.1.7-macos14
+          .devkit/harness .ci/gui_forms-resolved.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-build
-          path: ${{ runner.temp }}/macos-build.tar.gz
-          compression-level: 0
+          path: ${{ runner.temp }}/macos-build.tar
+          compression-level: 1
           if-no-files-found: error
           retention-days: 3
   # The Mac packages what the NUC built: no compiler runs here.
@@ -288,10 +283,18 @@ jobs:
         with:
           name: macos-build
           path: ${{ runner.temp }}/macos-build
-      - name: Unpack the NUC's build
+      - name: Unpack the build host's tree at the fixed root
         run: |
-          tar -xzf "$RUNNER_TEMP/macos-build/macos-build.tar.gz"
+          tar -xf "$RUNNER_TEMP/macos-build/macos-build.tar"
+          mkdir -p /tmp/macos-nuc
+          ln -sfn "$PWD" /tmp/macos-nuc/src
           echo "SWIFTEDIT_LLVM_RUNTIME=$PWD/.build/toolchain/llvm-23.1.7-macos14" >> "$GITHUB_ENV"
+          echo "DEVKIT_HARNESS=$PWD/.devkit/harness/harness" >> "$GITHUB_ENV"
+      # Every linked Mach-O must list each function offset once in its
+      # __unwind_info (harness/harness/check_unwind_unique.py,
+      # harness/docs/patched-linker.md).
+      - name: Check the macOS unwind tables
+        run: python -B "$DEVKIT_HARNESS/check_unwind_unique.py" .build/native-macos-arm64/app
       - name: Package macOS
         run: |
           brew install cmake
