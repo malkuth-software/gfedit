@@ -77,17 +77,19 @@ jobs:
       CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v4
-      # Windows builds with the tools template_harness pins (harness/
-      # windows_toolchain.json: LLVM 23.1.7's, CMake's, Ninja's and ccache's own
-      # release archives, checked by sha256), restored onto PATH by its
-      # windows-tools action from the checkout prepare_dependencies.py makes at
-      # template_harness/; every step runs on the runner's Git Bash.
+      # The pinned providers first, on every host: prepare_dependencies.py
+      # checks out GUI.Forms at ci/dependencies.json and template_harness at
+      # harness.lock (template_harness/), and every toolchain step below runs
+      # the harness's scripts from that checkout (linux_llvm.py,
+      # pinned_toolchain.py, the Windows tools). Windows builds with the tools
+      # template_harness pins (harness/windows_toolchain.json: LLVM 23.1.7's,
+      # CMake's, Ninja's and ccache's own release archives, checked by sha256),
+      # restored onto PATH by its windows-tools action; every step runs on the
+      # runner's Git Bash.
       - uses: actions/setup-python@v5
-        if: runner.os == 'Windows'
         with:
           python-version: '3.12'
-      - name: Fetch pinned providers and import verified GUI.Forms cache on Windows
-        if: runner.os == 'Windows'
+      - name: Fetch pinned providers and import verified GUI.Forms cache
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -156,11 +158,6 @@ jobs:
         with:
           path: ${{ steps.linux-llvm-key.outputs.path }}
           key: ${{ steps.linux-llvm-key.outputs.key }}
-      - name: Fetch pinned providers and import verified GUI.Forms cache
-        if: runner.os != 'Windows'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -B tools/prepare_dependencies.py --platform ${{ matrix.platform }} --restore-cache --fetch-only
       # GUI.Forms links the harness's static LLVM 23.1.7 runtime on Linux (one
       # module, GUI.Forms 2026-11-15; gui_forms/cmake/llvm.cmake refuses a
       # build without GUI_FORMS_LLVM_RUNTIME): restore it, or build it with the
