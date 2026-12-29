@@ -1,4 +1,14 @@
-"""Build, test and package SwiftEdit with public packages from pinned source."""
+"""Build, test and package SwiftEdit against the prebuilt GUI.Forms SDK.
+
+The devkit harness (harness.lock, at .devkit/) has resolved devkit.toml's pin
+to one green GUI.Forms build and unpacked its SDK at .sdk/gui-forms-sdk
+(resolve_gui_forms.py resolve and fetch; .ci/gui_forms-resolved.json records
+it); nothing of GUI.Forms is compiled here (the build guard stops a configure
+that would). Linux and macOS configure with the harness's
+harness/cmake/llvm.cmake; Windows and the macOS cross build on the NUC with
+the toolchain file and options CI's actions name (--toolchain,
+--cmake-options).
+"""
 from __future__ import annotations
 
 import argparse
@@ -10,6 +20,7 @@ import subprocess
 import sys
 from typing import BinaryIO, Protocol, TextIO
 from publication_version import project_version
+import resolved_record
 
 
 class Digest(Protocol):
@@ -34,19 +45,21 @@ def sha256(path: Path) -> str:
     return result
 
 
-def gui_forms_toolchain() -> list[str]:
-    """The pinned GUI.Forms' toolchain options for this host.
+HARNESS_TOOLCHAIN: Path = Path('.devkit/harness/harness/cmake/llvm.cmake')
 
-    Linux and macOS: gui_forms/cmake/llvm.cmake. Windows: x86_64-pc-windows-msvc
-    on STXlib's own runtime (GUI.Forms 1.0.6; no MinGW), whose three locations
-    gui_forms/tools/own_runtime.py build sets in the environment. GUI.Forms'
-    tools/toolkit_configure.py chooses, so SwiftEdit configures as the SDK did.
-    """
-    tools: str = str(Path('gui_forms/tools').resolve())
-    if tools not in sys.path:
-        sys.path.insert(0, tools)
-    import toolkit_configure
-    options: list[str] = toolkit_configure.toolchain_options(Path('gui_forms').resolve())
+
+def toolchain_options(toolchain: str, cmake_options: str) -> list[str]:
+    """The configure's toolchain file and its settings: the given ones (the
+    options may name the file themselves, as the macOS cross build's do), or
+    the harness's llvm.cmake, which reads SWIFTEDIT_LLVM_RUNTIME."""
+    settings: list[str] = cmake_options.split()
+    if not toolchain and any(option.startswith('-DCMAKE_TOOLCHAIN_FILE=') for option in settings):
+        return settings
+    path: Path = Path(toolchain) if toolchain else HARNESS_TOOLCHAIN.resolve()
+    if not path.is_file():
+        raise RuntimeError('No toolchain file ' + str(path) + ': check the devkit harness out at .devkit/ '
+                           '(harness.lock) or name one with --toolchain')
+    options: list[str] = ['-DCMAKE_TOOLCHAIN_FILE=' + path.as_posix()] + settings
     return options
 
 
@@ -104,6 +117,13 @@ def main() -> None:
                        help='package an already built tree without ctest or the benchmarks')
     parser.add_argument('--sanitize', action='store_true',
                         help='build and test SwiftEdit under AddressSanitizer and UndefinedBehaviorSanitizer')
+    parser.add_argument('--toolchain', default=os.environ.get('SWIFTEDIT_TOOLCHAIN_FILE', ''),
+                        help='the toolchain file (default: the devkit harness\'s harness/cmake/llvm.cmake)')
+    parser.add_argument('--cmake-options', default=os.environ.get('SWIFTEDIT_TOOLCHAIN_OPTIONS', ''),
+                        help='the toolchain\'s -D settings, space-separated (CI\'s windows-own-runtime and '
+                        'macos-cross actions)')
+    parser.add_argument('--host-tools', default='',
+                        help='a cross build: the folder of build-time tools that run here (a native SDK\'s bin/)')
     arguments: argparse.Namespace = parser.parse_args()
     if arguments.jobs < 1:
         parser.error('--jobs must be positive')
@@ -112,50 +132,28 @@ def main() -> None:
         os.environ['HARNESS_WINDOWS_ARCH'] = arguments.platform.removeprefix('windows-')
     if arguments.sanitize and (arguments.installers or arguments.test_package_only or arguments.package_only):
         parser.error('a sanitized build is tested, never packaged')
-    # SWIFTEDIT_LOCKSTEP (local builds only; tools/prepare_dependencies.py)
-    # builds against the machine's lockstep GUI.Forms in trees of its own. It
-    # turns the native window tests off and never packages.
-    lockstep: bool = bool(os.environ.get('SWIFTEDIT_LOCKSTEP', ''))
-    tree: str = ('app-lockstep' if lockstep else 'app') + ('-sanitize' if arguments.sanitize else '')
+    tree: str = 'app' + ('-sanitize' if arguments.sanitize else '')
     build: Path = Path('.build/native-' + arguments.platform + '/' + tree).resolve()
-    sdk: Path = build.parent / ('sdk-lockstep' if lockstep else 'sdk')
-    manifest: dict = json.loads((sdk / 'manifest.json').read_text(encoding='utf-8'))
-    dependencies: dict = json.loads(Path('ci/dependencies.json').read_text())
-    gui: Path
-    toolchain: list[str]
-    prefix: str
-    if lockstep:
-        if (manifest.get('dependency_mode') != 'lockstep-installed-prefix'
-                or manifest['platform'] != arguments.platform):
-            raise RuntimeError('The lockstep packages differ from the dependency lock; run prepare_dependencies.py')
-        gui = Path(manifest['gui_forms_prefix'])
-        toolchain = ['-DCMAKE_TOOLCHAIN_FILE=' + manifest['toolchain_file']]
-        os.environ['CCACHE_DIR'] = manifest['ccache_dir']
-        if manifest['llvm_runtime']:
-            os.environ['GUI_FORMS_LLVM_RUNTIME'] = manifest['llvm_runtime']
-        # The lockstep prefix carries stx_rtf2md beside GUI.Forms.
-        prefix = str(gui)
-    else:
-        if (manifest['provider_revision'] != dependencies['revision']
-                or manifest.get('stx_rtf2md_revision') != dependencies['revision']
-                or manifest['platform'] != arguments.platform):
-            raise RuntimeError('Installed packages differ from the dependency lock')
-        gui = sdk / 'gui-forms-sdk'
-        toolchain = gui_forms_toolchain()
-        os.environ['CCACHE_DIR'] = str(Path('.ccache').resolve())
-        if arguments.platform == 'macos-arm64':
-            os.environ['GUI_FORMS_LLVM_RUNTIME'] = str(Path('.build/toolchain/llvm-23.1.7-macos14').resolve())
-        # The SDK prefix carries the stx packages beside GUI.Forms.
-        prefix = str(gui)
-    lock: dict = {'provider_revision': manifest['provider_revision']}
+    sdk: Path = Path('.sdk').resolve()
+    gui: Path = sdk / 'gui-forms-sdk'
+    record: dict[str, object] = resolved_record.read(Path('.').resolve())
+    if not (gui / 'lib').is_dir():
+        raise RuntimeError('No GUI.Forms SDK at ' + str(gui) + ': run resolve_gui_forms.py fetch')
+    os.environ['CCACHE_DIR'] = str(Path('.ccache').resolve())
+    # The SDK prefix carries the stx packages beside GUI.Forms.
+    prefix: str = str(gui)
+    lock: dict = {'provider_revision': record['revision']}
     os.environ['PATH'] = str(gui / 'bin') + os.pathsep + os.environ['PATH']
     os.environ['CCACHE_BASEDIR'] = str(Path('.').resolve())
     os.environ['CCACHE_COMPILERCHECK'] = 'content'
-    native_tests: bool = not lockstep and not arguments.sanitize
+    native_tests: bool = not arguments.sanitize and not arguments.host_tools
     configuration: list[str] = ['-DCMAKE_BUILD_TYPE=Release']
     if arguments.sanitize:
         configuration = sanitizer_configuration(arguments.platform)
     if not (arguments.test_package_only or arguments.package_only):
+        toolchain: list[str] = toolchain_options(arguments.toolchain, arguments.cmake_options)
+        if arguments.host_tools:
+            toolchain.append('-DGUI_FORMS_HOST_TOOLS_DIR=' + Path(arguments.host_tools).resolve().as_posix())
         run(['cmake', '-S', '.', '-B', str(build), '-G', 'Ninja'] + configuration + [
              '-DSWIFTEDIT_RELEASE_VERSION=' + project_version(),
              '-DCMAKE_PREFIX_PATH=' + prefix, '-DNOTEPAD_NATIVE_TESTS=' + ('ON' if native_tests else 'OFF'),
@@ -166,16 +164,11 @@ def main() -> None:
     if arguments.build_only:
         return
     if arguments.package_only:
-        if lockstep:
-            raise RuntimeError('A lockstep build is never packaged')
         package_build(arguments, build, sdk)
         return
     run(['ctest', '--test-dir', str(build), '--output-on-failure', '--timeout', '60'])
     if arguments.sanitize:
         print('Sanitized build tested. Evidence and packages come only from the release build.', flush=True)
-        return
-    if lockstep:
-        print('Lockstep build tested. Evidence and packages come only from pinned builds.', flush=True)
         return
     benchmark: Path = build / ('swiftedit-terminal-end-bench.exe' if os.name == 'nt'
                                else 'swiftedit-terminal-end-bench')

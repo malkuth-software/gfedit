@@ -3,7 +3,7 @@ param(
     [ValidateSet('x64', 'arm64')]
     [string]$Arch = $(if ($env:HARNESS_WINDOWS_ARCH) { $env:HARNESS_WINDOWS_ARCH } else { 'x64' }),
     [string]$Toolchain = $(if ($env:SWIFTEDIT_TOOLCHAIN) { $env:SWIFTEDIT_TOOLCHAIN } else { Split-Path (Get-Command clang -ErrorAction Stop).Source }),
-    [string]$GuiSdk = (Join-Path $PSScriptRoot "../.build/native-windows-$Arch/sdk/gui-forms-sdk"),
+    [string]$GuiSdk = (Join-Path $PSScriptRoot "../.sdk/gui-forms-sdk"),
     [string]$BuildDirectory = '',
     [string]$StageDirectory = '',
     [switch]$NativeTests
@@ -49,8 +49,12 @@ Push-Location -LiteralPath $repo
 try {
     Assert-NotRunning $build
     Assert-NotRunning $stage
-    & "$Toolchain/python.exe" -B tools/prepare_dependencies.py --platform "windows-$Arch"
-    if ($LASTEXITCODE) { throw 'Dependency build failed' }
+    # devkit.toml's pin to one green GUI.Forms build and its prebuilt SDK at
+    # .sdk/gui-forms-sdk (the devkit harness at .devkit/, harness.lock).
+    & "$Toolchain/python.exe" -B .devkit/harness/harness/resolve_gui_forms.py resolve --devkit devkit.toml --workspace .
+    if ($LASTEXITCODE) { throw 'Resolving GUI.Forms failed' }
+    & "$Toolchain/python.exe" -B .devkit/harness/harness/resolve_gui_forms.py fetch --platform "windows-$Arch" --workspace .
+    if ($LASTEXITCODE) { throw 'Fetching the GUI.Forms SDK failed' }
     $env:CCACHE_DIR = Join-Path $repo '.ccache'
     $env:CCACHE_BASEDIR = $repo
     $env:CCACHE_COMPILERCHECK = 'content'

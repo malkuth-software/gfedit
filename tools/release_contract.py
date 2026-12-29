@@ -11,7 +11,9 @@ def digest(path: Path) -> str:
 
 
 def checked_files(source: Path, platform: str, revision: str, version: str,
-                  dependencies: dict, installers: bool) -> list[Path]:
+                  installers: bool) -> tuple[list[Path], str]:
+    """The platform's files to publish, and the GUI.Forms commit its package
+    linked (tools/resolved_record.py one_tapeout compares the platforms')."""
     suffix: str = '.tar.gz' if platform.startswith('linux-') else '.zip'
     archive: Path = source / ('SwiftEdit-' + platform + '-' + revision[:12] + suffix)
     manifest_path: Path = source / ('manifest.json' if platform == 'macos-arm64' else platform + '-manifest.json')
@@ -19,8 +21,9 @@ def checked_files(source: Path, platform: str, revision: str, version: str,
     if manifest['source_revision'] != revision or manifest.get('release_version') != version:
         raise RuntimeError('Mixed source/version in release: ' + platform)
     sdk: dict = manifest['sdk']
-    if sdk['provider_revision'] != dependencies['revision'] or sdk['platform'] != platform:
+    if sdk.get('platform') != platform:
         raise RuntimeError('Unexpected dependencies in release: ' + platform)
+    provider: str = sdk.get('provider_revision', '')
     binaries: list[Path] = [archive]
     if installers:
         suffixes: dict[str, str] = {'windows-x64': '-windows-x64-setup.exe',
@@ -42,4 +45,4 @@ def checked_files(source: Path, platform: str, revision: str, version: str,
         if fields != [digest(binary), binary.name]:
             raise RuntimeError('Package checksum mismatch: ' + str(binary))
         result.extend([binary, sidecar])
-    return result
+    return result, provider

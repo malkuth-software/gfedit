@@ -2,14 +2,16 @@
 dist/
 work/
 *.user
-gui_forms/
 .ccache/
 __pycache__/
-/template_harness/
+# The workspace layout (harness.toml, source_dir "."): the devkit harness
+# (harness.lock), the prebuilt GUI.Forms SDK and CI state sit inside this checkout.
+/.devkit/
+/.sdk/
 /notes/
 /notes-*/
 /projects/
 /.ci/
 
-# template_harness restores its pinned tools under the workspace (harness/restore_local.py, windows_toolchain.py).
+# The devkit harness restores its pinned tools under the workspace (harness/restore_local.py, windows_toolchain.py).
 .toolchain/

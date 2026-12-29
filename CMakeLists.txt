@@ -16,9 +16,53 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_NO_SYSTEM_FROM_IMPORTED ON)
 find_package(Threads REQUIRED)
-find_package(GUIForms 1.0 CONFIG REQUIRED COMPONENTS Application)
-# The standalone RTF/markdown package, built from the pinned GUI.Forms
-# checkout beside the SDK (pin_note in ci/dependencies.json).
+# GUI.Forms comes prebuilt: devkit.toml pins it (major and floors), the devkit
+# harness (harness.lock, checked out at .devkit/) resolves the pin to one green
+# build and unpacks its SDK at .sdk/gui-forms-sdk, and nothing of GUI.Forms is
+# compiled here. The harness's DevkitBuildGuard.cmake puts that SDK first on the
+# package path, compiles through ccache with the environment the SDK was built
+# in, and stops a configure or build that would compile GUI.Forms from source or
+# miss the SDK, saying why; -DGUI_FORMS_DEVKIT_ALLOW_FULL_BUILD=ON builds anyway.
+set(GUI_FORMS_DEVKIT_HARNESS_ROOT "" CACHE PATH
+    "The devkit's harness directory, holding harness/cmake/DevkitBuildGuard.cmake")
+if(NOT GUI_FORMS_DEVKIT_HARNESS_ROOT)
+  foreach(candidate IN ITEMS "${CMAKE_CURRENT_SOURCE_DIR}/.devkit/harness"
+                             "${CMAKE_CURRENT_SOURCE_DIR}/../gui_forms_devkit/harness")
+    if(EXISTS "${candidate}/harness/cmake/DevkitBuildGuard.cmake")
+      set(GUI_FORMS_DEVKIT_HARNESS_ROOT "${candidate}" CACHE PATH
+          "The devkit's harness directory, holding harness/cmake/DevkitBuildGuard.cmake" FORCE)
+      break()
+    endif()
+  endforeach()
+endif()
+if(NOT EXISTS "${GUI_FORMS_DEVKIT_HARNESS_ROOT}/harness/cmake/DevkitBuildGuard.cmake")
+  message(FATAL_ERROR "No devkit harness: check gui_forms_devkit out at .devkit/ at the commit harness.lock "
+                      "pins, or set GUI_FORMS_DEVKIT_HARNESS_ROOT to a gui_forms_devkit's harness/")
+endif()
+# Windows builds on STXlib's own runtime, as the SDK was built: GUI.Forms'
+# cmake/llvm-windows-msvc.cmake with GUI_FORMS_MSVC_RUNTIME=OWN and its three
+# locations (.github/actions/windows-own-runtime's cmake-options). Without OWN
+# every executable fails on duplicate std::exception symbols; stop here instead.
+if(CMAKE_CXX_COMPILER_TARGET MATCHES "windows-msvc" AND NOT GUI_FORMS_MSVC_RUNTIME STREQUAL "OWN")
+  message(FATAL_ERROR "SwiftEdit builds for ${CMAKE_CXX_COMPILER_TARGET} on STXlib's own runtime, as the "
+                      "SDK was built: configure with -DGUI_FORMS_MSVC_RUNTIME=OWN and GUI_FORMS_OWN_RUNTIME_SOURCE, "
+                      "GUI_FORMS_OWN_RUNTIME_PREFIX and GUI_FORMS_LIBCXX_PREFIX (GUI.Forms' tools/own_runtime.py "
+                      "and tools/toolkit_configure.py toolchain)")
+endif()
+# The pin's version floor is what find_package's version means; the major bounds it.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/devkit.toml" swiftedit_devkit_pin)
+if(NOT swiftedit_devkit_pin MATCHES "minimum = \"([0-9]+\\.[0-9]+\\.[0-9]+)\"")
+  message(FATAL_ERROR "devkit.toml names no [gui_forms] minimum")
+endif()
+set(SWIFTEDIT_GUI_FORMS_MINIMUM "${CMAKE_MATCH_1}")
+set(GUI_FORMS_DEVKIT_WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH
+    "The workspace root: it holds .sdk/gui-forms-sdk, .ccache and .ci")
+include("${GUI_FORMS_DEVKIT_HARNESS_ROOT}/harness/cmake/DevkitBuildGuard.cmake")
+gui_forms_devkit_use_sdk()
+gui_forms_devkit_cache_launcher()
+find_package(GUIForms ${SWIFTEDIT_GUI_FORMS_MINIMUM} CONFIG REQUIRED COMPONENTS Application)
+# The standalone RTF/markdown package, which the SDK carries beside GUI.Forms
+# (its config finds it with find_dependency).
 find_package(stx_rtf2md 1.0 CONFIG REQUIRED)
 # The PNG encoder every GUI.Forms host uses, for the screenshot run.
 find_package(stx_png CONFIG REQUIRED)
@@ -376,6 +420,8 @@ if(NOTEPAD_BUILD_UI)
   if(APPLE)
     if(DEFINED _harness_runtime)
       set(swiftedit_runtime_default "${_harness_runtime}/lib")
+    elseif(DEFINED ENV{SWIFTEDIT_LLVM_RUNTIME})
+      set(swiftedit_runtime_default "$ENV{SWIFTEDIT_LLVM_RUNTIME}/lib")
     elseif(DEFINED ENV{GUI_FORMS_LLVM_RUNTIME})
       set(swiftedit_runtime_default "$ENV{GUI_FORMS_LLVM_RUNTIME}/lib")
     elseif(DEFINED ENV{HARNESS_LLVM_RUNTIME})
@@ -439,7 +485,7 @@ if(NOTEPAD_BUILD_UI)
   else()
     set(swiftedit_platform linux-x64)
   endif()
-  set(SWIFTEDIT_SDK_DIR "${CMAKE_SOURCE_DIR}/.build/native-${swiftedit_platform}/sdk"
+  set(SWIFTEDIT_SDK_DIR "${CMAKE_SOURCE_DIR}/.sdk"
       CACHE PATH "Matching public packages and dependency manifest for packaging")
   if(APPLE)
     set(swiftedit_package_tool tools/Package-Mac.py)
@@ -470,3 +516,5 @@ add_custom_target(swiftedit-check
 if(NOTEPAD_BUILD_UI)
   add_dependencies(swiftedit-check swiftedit-app swiftedit-idle-probe)
 endif()
+# The build guard runs once every target exists, and again before every build.
+gui_forms_devkit_build_guard()

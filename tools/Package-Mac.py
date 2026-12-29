@@ -15,6 +15,7 @@ import time
 from typing import BinaryIO, Protocol
 from publication_version import project_version, verify_build_version
 from installers import build_and_verify
+from resolved_record import sdk_record
 
 
 class Digest(Protocol):
@@ -148,7 +149,8 @@ def verify_startup(executable: Path, stage: Path) -> dict[str, object]:
 def main() -> None:
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, required=True)
-    parser.add_argument('--sdk', type=Path, required=True)
+    parser.add_argument('--sdk', type=Path, default=Path('.sdk'),
+                        help='the folder holding gui-forms-sdk (resolve_gui_forms.py fetch: .sdk)')
     parser.add_argument('--installer', action='store_true')
     arguments: argparse.Namespace = parser.parse_args()
     if platform.system() != 'Darwin':
@@ -172,7 +174,9 @@ def main() -> None:
     resources: Path = app / 'Contents/Resources'
     shutil.copy2('docs/COMMAND_PROTOCOL.md', resources / 'COMMAND_PROTOCOL.md')
     notices: Path = resources / 'licenses'
-    runtime: Path = Path(os.environ['GUI_FORMS_LLVM_RUNTIME']).resolve()
+    # The runtime the build linked (the harness's SWIFTEDIT_LLVM_RUNTIME; on a
+    # Mac packaging a NUC cross build, the runtimes the build artifact carries).
+    runtime: Path = Path(os.environ.get('SWIFTEDIT_LLVM_RUNTIME') or os.environ['GUI_FORMS_LLVM_RUNTIME']).resolve()
     shutil.copytree(sdk / 'gui-forms-sdk/share/licenses', notices, dirs_exist_ok=True)
     shutil.copytree(runtime / 'share/licenses', notices, dirs_exist_ok=True)
     shutil.copy2('third_party/md4c/LICENSE.md', notices / 'MD4C.md')
@@ -220,7 +224,7 @@ def main() -> None:
         'signature': 'ad-hoc; not Developer ID signed or notarized',
         'packaged_startup': 'remained running for five seconds on a disposable text fixture',
         'idle_cpu_observation': idle_cpu,
-        'sdk': json.loads((sdk / 'manifest.json').read_text(encoding='utf-8')),
+        'sdk': sdk_record(Path('.').resolve(), 'macos-arm64'),
         'executable_sha256': sha256(executable),
         'terminal_sha256': sha256(terminal),
         'cli_sha256': sha256(cli),

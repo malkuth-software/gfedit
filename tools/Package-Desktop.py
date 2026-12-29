@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 from publication_version import project_version, verify_build_version
 from installers import build_and_verify
+from resolved_record import sdk_record
 
 
 def run(arguments: list[str], environment: dict[str, str] | None = None) -> str:
@@ -128,7 +129,8 @@ def linux_programs_only(executables: list[Path]) -> None:
 def main() -> None:
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, required=True)
-    parser.add_argument('--sdk', type=Path, required=True)
+    parser.add_argument('--sdk', type=Path, default=Path('.sdk'),
+                        help='the folder holding gui-forms-sdk (resolve_gui_forms.py fetch: .sdk)')
     parser.add_argument('--platform', choices=['windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64'], required=True)
     parser.add_argument('--headless-only', action='store_true')
     parser.add_argument('--installer', action='store_true')
@@ -220,7 +222,7 @@ def main() -> None:
     manifest: dict[str, object] = {
         'release_version': project_version(),
         'product': 'SwiftEdit', 'platform': arguments.platform, 'source_revision': revision,
-        'sdk': json.loads((sdk / 'manifest.json').read_text(encoding='utf-8')),
+        'sdk': sdk_record(Path('.').resolve(), arguments.platform),
         'startup': startup, 'terminal_cli': 'packaged help and command-session smoke passed',
         'baseline': (('Windows arm64 (tested Windows 11 on GitHub windows-11-arm)' if arguments.platform == 'windows-arm64'
                       else 'Windows x64 (tested Windows Server 2022)') if windows
