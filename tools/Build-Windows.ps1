@@ -19,7 +19,7 @@ $stage = if ($StageDirectory) { [IO.Path]::GetFullPath($StageDirectory) } else {
 $env:PATH = "$Toolchain;$GuiSdk/bin;$env:PATH"
 function Assert-NotRunning([string]$directory) {
     $prefix = [IO.Path]::GetFullPath($directory).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-    foreach ($process in (Get-CimInstance Win32_Process -Filter "Name = 'notepad.exe' OR Name = 'SwiftEdit.exe' OR Name = 'swiftedit-cli.exe' OR Name = 'swiftedit-session-tests.exe' OR Name = 'notepad-native-tests.exe' OR Name = 'notepad-editor-tests.exe'")) {
+    foreach ($process in (Get-CimInstance Win32_Process -Filter "Name = 'notepad.exe' OR Name = 'SwiftEdit.exe' OR Name = 'swiftedit-session-tests.exe' OR Name = 'notepad-native-tests.exe' OR Name = 'notepad-editor-tests.exe'")) {
         if ($process.ExecutablePath -and $process.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
             throw "Process $($process.ProcessId) is using $directory. Choose another build/staging directory; the running copy was preserved."
         }
@@ -71,7 +71,6 @@ try {
     Assert-NotRunning $stage
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     Copy-Item -LiteralPath "$build/SwiftEdit.exe" -Destination $stage -Force
-    Copy-Item -LiteralPath "$build/swiftedit-cli.exe" -Destination $stage -Force
     Copy-Item -LiteralPath "$build/swiftedit-terminal.exe" -Destination $stage -Force
     Copy-Item -LiteralPath "$repo/README.md" -Destination $stage -Force
     Copy-Item -LiteralPath "$repo/docs" -Destination $stage -Recurse -Force
@@ -94,7 +93,6 @@ try {
     Copy-Item -LiteralPath "$GuiSdk/share/GUIForms/fonts" -Destination $stage -Recurse -Force
     $queue = [System.Collections.Generic.Queue[string]]::new()
     $queue.Enqueue("$stage/SwiftEdit.exe")
-    $queue.Enqueue("$stage/swiftedit-cli.exe")
     $queue.Enqueue("$stage/swiftedit-terminal.exe")
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     while ($queue.Count) {

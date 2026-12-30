@@ -153,7 +153,7 @@ def main() -> None:
     originals: list[Path] = []
     packaged: list[Path] = []
     name: str
-    for name in ['SwiftEdit', 'swiftedit-terminal', 'swiftedit-cli']:
+    for name in ['SwiftEdit', 'swiftedit-terminal']:
         source: Path = build / (name + suffix)
         target: Path = binaries / source.name
         shutil.copy2(source, target)
@@ -163,7 +163,7 @@ def main() -> None:
         windows_programs_only(originals)
     else:
         linux_programs_only(packaged)
-        for name in ['SwiftEdit', 'swiftedit-terminal', 'swiftedit-cli']:
+        for name in ['SwiftEdit', 'swiftedit-terminal']:
             launcher: Path = root / name
             launcher.write_text('#!/bin/sh\nroot=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
                                 'exec "$root/bin/' + name + '" "$@"\n', encoding='utf-8')
@@ -197,13 +197,7 @@ def main() -> None:
     if windows:
         environment['PATH'] = str(Path(os.environ['WINDIR']) / 'System32')
     terminal: Path = root / ('swiftedit-terminal' + suffix)
-    cli: Path = root / ('swiftedit-cli' + suffix)
     run([str(terminal), '--help'], environment)
-    response: subprocess.CompletedProcess[str] = subprocess.run(
-        [str(cli)], input='info\nquit\n', env=environment, text=True,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True, timeout=15)
-    if 'ready\tSwiftEdit\t1' not in response.stdout or 'ok\tquit' not in response.stdout:
-        raise RuntimeError('Packaged CLI smoke failed: ' + response.stdout)
     startup: str = 'not run (headless-only packaging verification)'
     if not arguments.headless_only:
         log: Path = stage / 'startup.log'
@@ -223,7 +217,7 @@ def main() -> None:
         'release_version': project_version(),
         'product': 'SwiftEdit', 'platform': arguments.platform, 'source_revision': revision,
         'sdk': sdk_record(Path('.').resolve(), arguments.platform),
-        'startup': startup, 'terminal_cli': 'packaged help and command-session smoke passed',
+        'startup': startup, 'terminal': 'packaged help smoke passed',
         'baseline': (('Windows arm64 (tested Windows 11 on GitHub windows-11-arm)' if arguments.platform == 'windows-arm64'
                       else 'Windows x64 (tested Windows Server 2022)') if windows
                      else 'Ubuntu 24.04 x64 / glibc 2.39 or newer'),
@@ -238,10 +232,10 @@ def main() -> None:
     (root / 'README.txt').write_text(
         'SwiftEdit cross-platform dogfood build\n\nExtract the entire archive together. '
         'Run SwiftEdit' + suffix + ' for the GUI; swiftedit-terminal' + suffix +
-        ' for terminal editing; swiftedit-cli' + suffix + ' for the command protocol.\n'
+        ' for terminal editing.\n'
         'This build is unsigned. Linux requires an X11 session (or XWayland); the programs use the desktop\'s own X11 and C library.\n'
         'The GUI currently has a 1 MiB UTF-8 / 4096-byte logical-line limit; large-file '
-        'operations are available in the terminal and CLI. Expanded GUI features and idle CPU investigation remain open.\n',
+        'operations are available in the terminal. Expanded GUI features and idle CPU investigation remain open.\n',
         encoding='utf-8')
     archive: Path
     if windows:
