@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <optional>
 #include <exception>
+#include <memory>
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace swiftedit {
@@ -21,8 +23,26 @@ struct MarkdownColour {
 // The stx_rtf2md dialect's attribute spans ([text]{u color=#rrggbb size=+1})
 // add underline, super/subscript, colours and a size step of -2 to +4
 // relative to body text; plain Markdown leaves them unset.
+// A link's destination, stored once per link: every span of the link's text shares it, so
+// splitting the text into spans (one per line, one per run of equal style) never copies it.
+class MarkdownUrl final {
+public:
+    MarkdownUrl() noexcept = default;
+    explicit MarkdownUrl(std::shared_ptr<const std::string> text) noexcept : text_(std::move(text)) {}
+    [[nodiscard]] std::string_view view() const noexcept {
+        const std::string_view result = text_ ? std::string_view(*text_) : std::string_view{};
+        return result;
+    }
+    operator std::string_view() const noexcept { return view(); }
+    [[nodiscard]] bool empty() const noexcept { return view().empty(); }
+    [[nodiscard]] std::size_t size() const noexcept { return view().size(); }
+    bool operator==(std::string_view other) const noexcept { return view() == other; }
+private:
+    std::shared_ptr<const std::string> text_{};
+};
 struct MarkdownSpan {
-    std::string text{}, url{};
+    std::string text{};
+    MarkdownUrl url{};
     bool bold{}, italic{}, code{}, strike{};
     bool underline{}, superscript{}, subscript{};
     std::optional<MarkdownColour> colour{}, background{};
