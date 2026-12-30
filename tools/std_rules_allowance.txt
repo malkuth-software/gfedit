@@ -41,4 +41,4 @@ filesystem src/terminal_windows.cpp 17
 numeric-text src/terminal_windows.cpp 1
 filesystem src/user_paths.cpp 4
 filesystem src/user_paths.hpp 2
-filesystem src/windows.cpp 6
+filesystem src/windows.cpp 5

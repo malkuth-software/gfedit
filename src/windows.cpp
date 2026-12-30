@@ -1,7 +1,8 @@
 #include "editor.hpp"
 #include "session.hpp"
-#include "user_paths.hpp"
 #include <filesystem>
+#include <stxlib/files.hpp>
+#include <stxlib/path.hpp>
 #include <stdexcept>
 #include <system_error>
 
@@ -167,24 +168,67 @@ namespace {
 // that exists at or above the document's, else the home folder, else none (the host's own
 // default). Only the destination the user chooses has to exist. System directory aliases
 // (for example macOS /var) name the start; the dialog is given its resolved location.
-std::filesystem::path dialog_start(const std::filesystem::path &document) {
-    std::error_code error{};
-    std::filesystem::path folder = document.empty() ? std::filesystem::path{} : document.parent_path();
-    while (!folder.empty()) {
-        const std::filesystem::path resolved = std::filesystem::canonical(folder, error);
-        if (!error && std::filesystem::is_directory(resolved, error) && !error)
-            return resolved;
-        const std::filesystem::path above = folder.parent_path();
-        if (above == folder)
-            break;
-        folder = above;
-    }
-    try {
-        const std::filesystem::path home = user_home_directory();
-        return home;
-    } catch (const std::exception &) {
+// The search runs on STXlib's paths and files; the document's name enters, and the start
+// leaves, in the host's own form, so no name is lost on the way.
+#ifdef _WIN32
+using HostName = std::wstring;
+#else
+using HostName = std::string;
+#endif
+stxlib::OperationResult<stxlib::Path> stxlib_path(const HostName &name) {
+#ifdef _WIN32
+    return stxlib::Path::from_windows_name(reinterpret_cast<const stxlib::u16 *>(name.data()), name.size());
+#else
+    return stxlib::Path::from_posix_name(name.data(), name.size());
+#endif
+}
+// The folder's UTF-8 text for the dialog; empty if the host cannot name it.
+std::string dialog_text(const stxlib::Path &folder) {
+#ifdef _WIN32
+    const stxlib::OperationResult<stxlib::Buffer<stxlib::u16>> units = folder.windows_name();
+    if (!units.succeeded())
         return {};
+    const stxlib::Buffer<stxlib::u16> &name = *units.value();
+    return path_utf8(HostName(reinterpret_cast<const wchar_t *>(&name[0]), name.count() - 1U));
+#else
+    const stxlib::OperationResult<stxlib::Buffer<char>> bytes = folder.posix_name();
+    if (!bytes.succeeded())
+        return {};
+    const stxlib::Buffer<char> &name = *bytes.value();
+    return path_utf8(HostName(&name[0], name.count() - 1U));
+#endif
+}
+bool is_folder(const stxlib::Path &path) {
+    const stxlib::OperationResult<stxlib::FileInformation> information =
+        stxlib::inspect(path, stxlib::LinkMode::follow);
+    return information.succeeded() && (*information.value()).kind == stxlib::FileKind::directory;
+}
+std::string dialog_start(const HostName &document) {
+    if (!document.empty()) {
+        const stxlib::OperationResult<stxlib::Path> named = stxlib_path(document);
+        if (named.succeeded()) {
+            stxlib::OperationResult<stxlib::Path> first = (*named.value()).parent();
+            if (first.succeeded()) {
+                stxlib::Path folder = std::move(first).take_value();
+                for (;;) {
+                    const stxlib::OperationResult<stxlib::Path> resolved = stxlib::resolve(folder);
+                    if (resolved.succeeded() && is_folder(*resolved.value()))
+                        return dialog_text(*resolved.value());
+                    if (folder.is_root() || !folder.is_absolute())
+                        break;
+                    stxlib::OperationResult<stxlib::Path> above = folder.parent();
+                    if (!above.succeeded())
+                        break;
+                    folder = std::move(above).take_value();
+                }
+            }
+        }
     }
+    const stxlib::OperationResult<stxlib::Path> home = stxlib::known_directory(stxlib::KnownDirectory::home);
+    if (!home.succeeded())
+        return {};
+    const stxlib::OperationResult<stxlib::Path> resolved = stxlib::resolve(*home.value());
+    return resolved.succeeded() ? dialog_text(*resolved.value()) : std::string{};
 }
 } // namespace
 // The file dialogs are GUI.Forms' host dialogs, shown modally over the main
@@ -195,7 +239,7 @@ void Editor::choose_file(bool save_as) {
     gf::Window *owner = window();
     if (!owner || !(*owner).host_services())
         throw std::runtime_error("No dialog service is attached.");
-    const std::filesystem::path start = dialog_start(document_.path);
+    const std::string start = dialog_start(document_.path.native());
     // Every other editor window is put away for the modal choice.
     static_cast<void>(find_.handle.hide());
     static_cast<void>(font_.handle.hide());
@@ -211,7 +255,7 @@ void Editor::choose_file(bool save_as) {
             gf::SaveFileDialog &dialog = *save_dialog_;
             dialog.title = "Save As - SwiftEdit";
             dialog.filter = std::string(file_dialog_filter);
-            dialog.initial_directory = start.empty() ? std::string{} : path_utf8(start);
+            dialog.initial_directory = start;
             dialog.default_ext = "txt";
             // The editor asks itself, against the exact bytes it will replace.
             dialog.overwrite_prompt = false;
@@ -226,7 +270,7 @@ void Editor::choose_file(bool save_as) {
             gf::OpenFileDialog &dialog = *open_dialog_;
             dialog.title = "Open - SwiftEdit";
             dialog.filter = std::string(file_dialog_filter);
-            dialog.initial_directory = start.empty() ? std::string{} : path_utf8(start);
+            dialog.initial_directory = start;
             dialog.multiselect = false;
             answer = dialog.show_dialog(*owner);
             if (answer == gf::DialogResult::ok && !dialog.file_names().empty())
