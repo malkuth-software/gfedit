@@ -1,7 +1,10 @@
 #include "csv_calculator.hpp"
 #include <chrono>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
+#include <string>
+#include <thread>
 
 namespace {
 swiftedit::CsvCalculated finish(swiftedit::CsvCalculator &calculator) {
@@ -22,10 +25,41 @@ void require(bool value, const char *message) {
     if (!value)
         throw std::runtime_error(message);
 }
+std::string column_name(std::size_t column) {
+    std::string name{};
+    for (std::size_t rest = column + 1; rest > 0; rest = (rest - 1) / 26)
+        name.insert(name.begin(), static_cast<char>('A' + (rest - 1) % 26));
+    return name;
+}
+// One row: a literal, then `formulas` cells, each naming the one before it inside 30
+// parentheses, so the last is a dependency chain at the evaluator's stated bounds.
+std::shared_ptr<const swiftedit::Csv> chain(std::size_t formulas) {
+    std::string row = "1";
+    for (std::size_t column = 1; column <= formulas; ++column) {
+        row += ",=";
+        row += std::string(30, '(');
+        row += column_name(column - 1) + "1";
+        row += std::string(30, ')');
+    }
+    const std::shared_ptr<const swiftedit::Csv> table = std::make_shared<const swiftedit::Csv>(row);
+    return table;
+}
 }
 int main() {
     try {
         swiftedit::CsvCalculator calculator{};
+        // The evaluator's recursion at its two stated bounds (63 formulas deep, 31 levels in
+        // each) runs on the calculator's own thread: its stack is sized from those bounds,
+        // so the chain finishes instead of ending the program. The negative control is the
+        // chain one formula longer, which the depth bound refuses as a diagnostic.
+        calculator.request(chain(63), {0, 63});
+        const swiftedit::CsvCalculated deepest = finish(calculator);
+        require(!deepest.failed && deepest.value.result == "1",
+                "The deepest admitted dependency chain evaluates on the calculator thread");
+        calculator.request(chain(64), {0, 64});
+        const swiftedit::CsvCalculated deeper = finish(calculator);
+        require(deeper.failed && deeper.error.find("64 cells") != deeper.error.npos,
+                "A chain past the stated depth is refused");
         std::shared_ptr<const swiftedit::Csv> source =
             std::make_shared<const swiftedit::Csv>("2,=A1*3");
         calculator.request(source, {0, 1});

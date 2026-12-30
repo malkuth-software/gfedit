@@ -127,20 +127,34 @@ FileSnapshot read_at(int parent, const std::string &name) {
     const FileSnapshot result = snapshot(file.value);
     return result;
 }
+// The volume or the system does not offer this way of publishing or preserving; a weaker
+// one is tried. Every other error is a refusal.
+bool not_offered(int error) {
+    const bool unavailable = error == EPERM || error == ENOTSUP || error == EOPNOTSUPP ||
+                             error == ENOSYS || error == EINVAL || error == EMLINK;
+    return unavailable;
+}
+// Metadata is preserved where the system allows: a file the user does not own takes the
+// user's ownership, as any rewrite by the user would, and attributes the volume does not
+// keep (or the user may not set) are left behind. The permissions always follow.
 void copy_metadata(int source, int target, const struct stat &original) {
 #ifdef __APPLE__
-    if (fcopyfile(source, target, nullptr, COPYFILE_METADATA) != 0)
+    if (fcopyfile(source, target, nullptr, COPYFILE_METADATA) != 0 && !not_offered(errno))
         fail("Cannot preserve file metadata");
+    if (fchmod(target, original.st_mode & 07777) != 0)
+        fail("Cannot preserve file permissions");
 #else
     struct stat created{};
     if (fstat(target, &created) != 0)
         fail("Cannot inspect prepared file");
     if ((created.st_uid != original.st_uid || created.st_gid != original.st_gid) &&
-        fchown(target, original.st_uid, original.st_gid) != 0)
+        fchown(target, original.st_uid, original.st_gid) != 0 && errno != EPERM)
         fail("Cannot preserve file ownership");
     if (fchmod(target, original.st_mode & 07777) != 0)
         fail("Cannot preserve file permissions");
     const ssize_t names_size = flistxattr(source, nullptr, 0);
+    if (names_size < 0 && not_offered(errno))
+        return;
     if (names_size < 0)
         fail("Cannot inspect extended attributes");
     if (names_size > 65536)
@@ -161,13 +175,13 @@ void copy_metadata(int source, int target, const struct stat &original) {
         if (size > 1024 * 1024)
             throw std::runtime_error("Extended attribute exceeds the copy budget; save refused.");
         std::vector<char> value(static_cast<std::size_t>(size));
-        if (fgetxattr(source, name, value.data(), value.size()) != size ||
-            fsetxattr(target, name, value.data(), value.size(), 0) != 0)
+        if (fgetxattr(source, name, value.data(), value.size()) != size)
+            fail("Cannot preserve extended attribute");
+        if (fsetxattr(target, name, value.data(), value.size(), 0) != 0 && !not_offered(errno))
             fail("Cannot preserve extended attribute");
         offset = end + 1;
     }
 #endif
-    static_cast<void>(original);
 }
 int exchange_names(int parent, const std::string &temporary, const std::string &destination) {
 #ifdef __APPLE__
@@ -179,6 +193,70 @@ int exchange_names(int parent, const std::string &temporary, const std::string &
     const int result = static_cast<int>(status);
 #endif
     return result;
+}
+// Moves the temporary to the new name, refusing a name that exists by then.
+int rename_exclusive(int parent, const std::string &temporary, const std::string &destination) {
+#ifdef __APPLE__
+    const int result =
+        renameatx_np(parent, temporary.c_str(), parent, destination.c_str(), RENAME_EXCL);
+#else
+    const long status = syscall(SYS_renameat2, parent, temporary.c_str(), parent,
+                                destination.c_str(), RENAME_NOREPLACE);
+    const int result = static_cast<int>(status);
+#endif
+    return result;
+}
+// Publishes the prepared temporary under a name that must not exist, strongest way first:
+// a hard link, else an exclusive rename, else an exclusive creation of the name with the
+// prepared bytes copied in. Each refuses a name another process created meanwhile.
+// Afterwards the temporary may or may not still exist; the caller unlinks it if it does.
+void publish_new(int parent, const std::string &temporary, const std::string &destination,
+                 int prepared, const char *action) {
+    if (linkat(parent, temporary.c_str(), parent, destination.c_str(), 0) == 0)
+        return;
+    if (!not_offered(errno))
+        fail(action);
+    if (rename_exclusive(parent, temporary, destination) == 0)
+        return;
+    if (!not_offered(errno))
+        fail(action);
+    const Descriptor created(openat(parent, destination.c_str(),
+                                    O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (created.value < 0)
+        fail(action);
+    struct stat prepared_state{};
+    if (fstat(prepared, &prepared_state) != 0 || fchmod(created.value, prepared_state.st_mode & 07777) != 0)
+        fail(action);
+    std::array<char, 65536> buffer{};
+    off_t offset = 0;
+    for (;;) {
+        const ssize_t count = pread(prepared, buffer.data(), buffer.size(), offset);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0)
+            fail(action);
+        if (count == 0)
+            break;
+        std::size_t written = 0;
+        while (written < static_cast<std::size_t>(count)) {
+            const ssize_t step = write(created.value, buffer.data() + written,
+                                       static_cast<std::size_t>(count) - written);
+            if (step < 0 && errno == EINTR)
+                continue;
+            if (step <= 0)
+                fail(action);
+            written += static_cast<std::size_t>(step);
+        }
+        offset += count;
+    }
+    if (fsync(created.value) != 0)
+        fail(action);
+}
+// True when the name still refers to an entry (after an exclusive rename it does not).
+bool still_named(int parent, const std::string &name) {
+    struct stat named{};
+    const bool exists = fstatat(parent, name.c_str(), &named, AT_SYMLINK_NOFOLLOW) == 0;
+    return exists;
 }
 struct Temporary {
     int parent;
@@ -265,10 +343,11 @@ void NewFileWriter::publish() {
         fail("Cannot validate text copy temporary");
     if (owned.st_dev != named.st_dev || owned.st_ino != named.st_ino || !S_ISREG(named.st_mode))
         throw std::runtime_error("Text copy temporary changed before publication.");
-    if (linkat(state.parent.value, state.temporary.c_str(), state.parent.value, state.name.c_str(), 0) != 0)
-        fail("Cannot publish text copy without overwriting");
+    publish_new(state.parent.value, state.temporary, state.name, state.prepared.value,
+                "Cannot publish text copy without overwriting");
     state.published = true;
-    if (unlinkat(state.parent.value, state.temporary.c_str(), 0) != 0)
+    if (still_named(state.parent.value, state.temporary) &&
+        unlinkat(state.parent.value, state.temporary.c_str(), 0) != 0)
         throw std::runtime_error("Text copy was published, but temporary cleanup failed.");
     if (fsync(state.parent.value) != 0)
         throw std::runtime_error("Text copy was published, but directory flush failed.");
@@ -356,12 +435,24 @@ FileSnapshot write_file(const std::filesystem::path &path, std::string_view byte
 #ifdef SWIFTEDIT_FILE_TESTING
     file_test_before_publish(path);
 #endif
+    bool exchanged = false;
     if (actual.exists) {
-        if (exchange_names(parent.value, temporary, name) != 0)
-            fail("Cannot atomically replace file");
+        // An exchange keeps the displaced source under the temporary name; a volume without
+        // it takes a rename over the target, which is as atomic for readers but keeps no
+        // displaced copy. The snapshot comparisons around publication are the same.
+        if (exchange_names(parent.value, temporary, name) == 0) {
+            exchanged = true;
+        } else {
+            if (!not_offered(errno))
+                fail("Cannot atomically replace file");
+            if (renameat(parent.value, temporary.c_str(), parent.value, name.c_str()) != 0)
+                fail("Cannot replace file");
+        }
+        cleanup.remove = false;
+    }
+    if (exchanged) {
         // From this point the temporary name contains the displaced source. On
         // any verification failure leave it recoverable; never delete blindly.
-        cleanup.remove = false;
         try {
             const FileSnapshot displaced = read_at(parent.value, temporary);
             const FileSnapshot installed = read_at(parent.value, name);
@@ -372,14 +463,14 @@ FileSnapshot write_file(const std::filesystem::path &path, std::string_view byte
                                      " Displaced contents retained at " + recovery.string() +
                                      ". Keep this document open.");
         }
-    } else {
-        // linkat is atomic and refuses an existing destination, including a
+    } else if (!actual.exists) {
+        // Each way publish_new takes refuses an existing destination, including a
         // destination created by another process after the last snapshot.
-        if (linkat(parent.value, temporary.c_str(), parent.value, name.c_str(), 0) != 0)
-            fail("Cannot publish new file without overwriting");
+        publish_new(parent.value, temporary, name, prepared.value,
+                    "Cannot publish new file without overwriting");
         cleanup.remove = false;
     }
-    if (unlinkat(parent.value, temporary.c_str(), 0) != 0)
+    if (still_named(parent.value, temporary) && unlinkat(parent.value, temporary.c_str(), 0) != 0)
         throw std::runtime_error("File was published, but cleanup failed at " + recovery.string() +
                                  ". Keep the document open and inspect both paths.");
     if (fsync(parent.value) != 0)

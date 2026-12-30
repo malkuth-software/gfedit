@@ -5,6 +5,7 @@
 #include <array>
 #include <charconv>
 #include <exception>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <md4c.h>
@@ -214,9 +215,13 @@ struct MarkdownParser {
     std::vector<MarkdownBlock> blocks{};
     std::optional<std::size_t> current{};
     std::vector<ListState> lists{};
-    std::vector<std::string> links{};
+    std::vector<MarkdownUrl> links{};
     std::string prefix{};
     std::size_t quotes{}, strong{}, emphasis{}, code{}, strike{}, column{}, columns{1};
+    // The display budget: every span, the ones finish_current rebuilds included, and every
+    // byte of text and of each link's one stored destination.
+    static constexpr std::size_t storage_limit = 32 * 1024 * 1024;
+    static constexpr std::size_t span_limit = 250000;
     std::size_t span_count{}, output_bytes{};
     std::exception_ptr failure{};
     // The source, for telling escaped markup characters from real ones.
@@ -249,13 +254,9 @@ struct MarkdownParser {
             return;
         if (!current)
             begin(MarkdownKind::paragraph);
-        constexpr std::size_t storage_limit = 32 * 1024 * 1024;
-        const std::size_t url_bytes = links.empty() ? 0 : links.back().size();
-        if (span_count >= 250000 || text.size() > storage_limit - output_bytes)
+        if (span_count >= span_limit || text.size() > storage_limit - output_bytes)
             throw std::runtime_error("Markdown exceeds display storage budget.");
         const std::size_t text_total = output_bytes + text.size();
-        if (url_bytes > storage_limit - text_total)
-            throw std::runtime_error("Markdown exceeds display storage budget.");
         MarkdownSpan span{};
         span.text = text;
         span.bold = strong != 0;
@@ -267,7 +268,7 @@ struct MarkdownParser {
             span.url = links.back();
         blocks[*current].spans.push_back(std::move(span));
         ++span_count;
-        output_bytes = text_total + url_bytes;
+        output_bytes = text_total;
     }
     // Literal source text: records its markup characters for finish_current.
     void append_source(std::string_view text) {
@@ -415,6 +416,10 @@ struct MarkdownParser {
                     continue;
                 }
                 if (!open_style || !(*open_style == style)) {
+                    if (rebuilt.size() >= block.spans.size() && span_count >= span_limit)
+                        throw std::runtime_error("Markdown exceeds display storage budget.");
+                    if (rebuilt.size() >= block.spans.size())
+                        ++span_count;
                     MarkdownSpan span = original;
                     span.text.clear();
                     span.bold = original.bold || style.bold;
@@ -519,7 +524,10 @@ struct MarkdownParser {
         else if (type == MD_SPAN_A) {
             const MD_SPAN_A_DETAIL &link = *static_cast<MD_SPAN_A_DETAIL *>(detail);
             std::string destination = attribute_text(link.href, cancellation);
-            links.push_back(std::move(destination));
+            if (destination.size() > storage_limit - output_bytes)
+                throw std::runtime_error("Markdown exceeds display storage budget.");
+            output_bytes += destination.size();
+            links.push_back(MarkdownUrl(std::make_shared<const std::string>(std::move(destination))));
         } else if (type == MD_SPAN_IMG)
             append("[Image: ");
     }

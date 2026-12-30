@@ -1,7 +1,9 @@
 #include "editor.hpp"
 #include "session.hpp"
 #include "user_paths.hpp"
+#include <filesystem>
 #include <stdexcept>
+#include <system_error>
 
 namespace notepad {
 void Editor::WindowReady::operator()(gf::Window &window, gf::ApplicationWindowHandle handle) const {
@@ -160,6 +162,31 @@ void Editor::insert_character(const std::string &value) {
         throw std::runtime_error("The character was not inserted.");
     refresh();
 }
+namespace {
+// The folder a file dialog opens in is a preference, not a precondition: the nearest folder
+// that exists at or above the document's, else the home folder, else none (the host's own
+// default). Only the destination the user chooses has to exist. System directory aliases
+// (for example macOS /var) name the start; the dialog is given its resolved location.
+std::filesystem::path dialog_start(const std::filesystem::path &document) {
+    std::error_code error{};
+    std::filesystem::path folder = document.empty() ? std::filesystem::path{} : document.parent_path();
+    while (!folder.empty()) {
+        const std::filesystem::path resolved = std::filesystem::canonical(folder, error);
+        if (!error && std::filesystem::is_directory(resolved, error) && !error)
+            return resolved;
+        const std::filesystem::path above = folder.parent_path();
+        if (above == folder)
+            break;
+        folder = above;
+    }
+    try {
+        const std::filesystem::path home = user_home_directory();
+        return home;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+} // namespace
 // The file dialogs are GUI.Forms' host dialogs, shown modally over the main
 // window: the host draws them (GetOpenFileNameW/GetSaveFileNameW, NSOpenPanel/
 // NSSavePanel, GUI.Forms controls on X11). The editor refuses every command
@@ -168,11 +195,7 @@ void Editor::choose_file(bool save_as) {
     gf::Window *owner = window();
     if (!owner || !(*owner).host_services())
         throw std::runtime_error("No dialog service is attached.");
-    const std::filesystem::path requested_start =
-        document_.path.empty() ? user_home_directory() : document_.path.parent_path();
-    // System directory aliases (for example macOS /var) name the start; the
-    // dialog is given its resolved location.
-    const std::filesystem::path start = std::filesystem::canonical(requested_start);
+    const std::filesystem::path start = dialog_start(document_.path);
     // Every other editor window is put away for the modal choice.
     static_cast<void>(find_.handle.hide());
     static_cast<void>(font_.handle.hide());
@@ -188,7 +211,7 @@ void Editor::choose_file(bool save_as) {
             gf::SaveFileDialog &dialog = *save_dialog_;
             dialog.title = "Save As - SwiftEdit";
             dialog.filter = std::string(file_dialog_filter);
-            dialog.initial_directory = path_utf8(start);
+            dialog.initial_directory = start.empty() ? std::string{} : path_utf8(start);
             dialog.default_ext = "txt";
             // The editor asks itself, against the exact bytes it will replace.
             dialog.overwrite_prompt = false;
@@ -203,7 +226,7 @@ void Editor::choose_file(bool save_as) {
             gf::OpenFileDialog &dialog = *open_dialog_;
             dialog.title = "Open - SwiftEdit";
             dialog.filter = std::string(file_dialog_filter);
-            dialog.initial_directory = path_utf8(start);
+            dialog.initial_directory = start.empty() ? std::string{} : path_utf8(start);
             dialog.multiselect = false;
             answer = dialog.show_dialog(*owner);
             if (answer == gf::DialogResult::ok && !dialog.file_names().empty())
