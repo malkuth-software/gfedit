@@ -1,6 +1,7 @@
 #include "editor.hpp"
 #include "user_paths.hpp"
 #include "swiftedit_theme.hpp"
+#include <span>
 #include <deque>
 #include <fstream>
 #include <iostream>
@@ -1158,7 +1159,7 @@ int main() {
         check((*text).text.read() == "2,8\r\n4,5", "CSV menu converts formula to value");
         (*editor).execute("undo");
         check((*text).text.read() == "2,=A1*4\r\n4,5", "Conversion is one undo step");
-        const std::vector<gf::MenuItemSpec> &context_items = (*grid).context_menu().items();
+        const std::span<const gf::MenuItemSpec> context_items = (*grid).context_menu().items();
         check(context_items.size() == 1 && context_items[0].text == "Convert to Value",
               "Cell context menu includes Convert to Value");
         window.perform_layout();

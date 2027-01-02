@@ -35,18 +35,13 @@ def sha256(path: Path) -> str:
     return result
 
 
-def smoke(executable: Path, cli: Path, directory: Path) -> None:
+def smoke(executable: Path, directory: Path) -> None:
     environment: dict[str, str] = dict(os.environ)
     variable: str
     for variable in ['GUI_FORMS_FONT_DIR', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH', 'DYLD_FALLBACK_LIBRARY_PATH']:
         environment.pop(variable, None)
     if os.name == 'nt':
         environment['PATH'] = str(Path(os.environ['WINDIR']) / 'System32')
-    response: subprocess.CompletedProcess[str] = subprocess.run([str(cli)],
-        input='info\nquit\n', env=environment, cwd=directory, text=True,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True, timeout=15)
-    if 'ready\tSwiftEdit\t1' not in response.stdout or 'ok\tquit' not in response.stdout:
-        raise RuntimeError('Installed CLI smoke failed: ' + response.stdout)
     with (directory / 'installed-startup.log').open('wb') as stream:
         child: subprocess.Popen[bytes] = subprocess.Popen([str(executable)], cwd=directory,
             env=environment, stdout=stream, stderr=stream)
@@ -164,7 +159,7 @@ def windows(bundle: Path, output: Path, scratch: Path, platform: str = 'windows-
     installed: Path = scratch / 'installed with spaces'
     invoke_nsis(installer, installed)
     verify_payload(bundle, installed)
-    smoke(installed / 'SwiftEdit.exe', installed / 'swiftedit-cli.exe', scratch)
+    smoke(installed / 'SwiftEdit.exe', scratch)
     sentinel: Path = installed / 'user-document.txt'
     sentinel.write_text('preserve this document', encoding='utf-8')
     # Reinstall exercises upgrade-over-existing behavior before uninstall.
@@ -175,7 +170,7 @@ def windows(bundle: Path, output: Path, scratch: Path, platform: str = 'windows-
         raise RuntimeError('Uninstaller left application payload behind')
     if sentinel.read_text(encoding='utf-8') != 'preserve this document':
         raise RuntimeError('Installer/uninstaller changed a user document')
-    return installer, 'install, payload hashes, GUI/CLI startup, reinstall and document-preserving uninstall passed'
+    return installer, 'install, payload hashes, GUI startup, reinstall and document-preserving uninstall passed'
 
 
 def macos(bundle: Path, output: Path, scratch: Path) -> tuple[Path, str]:
@@ -199,8 +194,8 @@ def macos(bundle: Path, output: Path, scratch: Path) -> tuple[Path, str]:
     run(['sudo', '/usr/sbin/installer', '-pkg', str(installer), '-target', '/'])
     verify_payload(bundle, installed)
     run(['codesign', '--verify', '--deep', '--strict', str(installed)])
-    smoke(installed / 'Contents/MacOS/SwiftEdit', installed / 'Contents/MacOS/swiftedit-cli', scratch)
-    return installer, 'system installation, payload hashes, signature and installed GUI/CLI startup passed'
+    smoke(installed / 'Contents/MacOS/SwiftEdit', scratch)
+    return installer, 'system installation, payload hashes, signature and installed GUI startup passed'
 
 
 # Debian's architecture name for each Linux platform (dpkg --print-architecture).
@@ -227,7 +222,7 @@ def linux(bundle: Path, output: Path, scratch: Path, platform: str) -> tuple[Pat
     shutil.copytree(bundle, installed)
     command: str
     target: str
-    for command, target in [('swiftedit', 'SwiftEdit'), ('swiftedit-terminal', 'swiftedit-terminal'), ('swiftedit-cli', 'swiftedit-cli')]:
+    for command, target in [('swiftedit', 'SwiftEdit'), ('swiftedit-terminal', 'swiftedit-terminal')]:
         launcher: Path = root / 'usr/bin' / command
         launcher.parent.mkdir(parents=True, exist_ok=True)
         launcher.write_text('#!/bin/sh\nexec /usr/lib/swiftedit/' + target + ' "$@"\n', encoding='utf-8')
@@ -271,11 +266,11 @@ def linux(bundle: Path, output: Path, scratch: Path, platform: str) -> tuple[Pat
         raise RuntimeError('Refusing to replace a pre-existing application during CI installation test')
     run(['sudo', 'apt-get', 'install', '-y', str(installer)])
     verify_payload(bundle, Path('/usr/lib/swiftedit'))
-    smoke(Path('/usr/bin/swiftedit'), Path('/usr/bin/swiftedit-cli'), scratch)
+    smoke(Path('/usr/bin/swiftedit'), scratch)
     run(['sudo', 'apt-get', 'remove', '-y', DEBIAN_PACKAGE])
     if Path('/usr/bin/swiftedit').exists():
         raise RuntimeError('Debian uninstall left launcher behind')
-    return installer, 'system installation, payload hashes, installed GUI/CLI startup and package removal passed'
+    return installer, 'system installation, payload hashes, installed GUI startup and package removal passed'
 
 
 def build_and_verify(bundle: Path, output: Path, platform: str) -> dict[str, str]:

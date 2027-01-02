@@ -1,6 +1,5 @@
 # check_std_rules allowance: existing findings, one line per rule and file.
 # Shrink-only: lower a count (or drop the line) as findings are fixed; never raise one.
-filesystem src/cli.cpp 3
 numeric-text src/code_editor/code_editor.cpp 1
 filesystem src/conflict.cpp 4
 numeric-text src/csv_view.cpp 1
@@ -41,4 +40,4 @@ filesystem src/terminal_windows.cpp 17
 numeric-text src/terminal_windows.cpp 1
 filesystem src/user_paths.cpp 4
 filesystem src/user_paths.hpp 2
-filesystem src/windows.cpp 6
+filesystem src/windows.cpp 5

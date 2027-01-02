@@ -1,6 +1,8 @@
 #include "markdown.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
 void check(bool condition, const char *message) {
@@ -114,6 +116,30 @@ int main() {
             literal += span.text;
         check(literal == "[not]{u} and [code]{u} and [x]{zz}",
               "Escaped brackets, code and unknown attributes stay literal");
+        // A link's destination is stored once, however its text is split: by lines and by the
+        // dialect's attribute spans. The negative control is a second link, which has its own.
+        const std::string long_url = "https://example.com/" + std::string(4000, 'u');
+        std::string linked = "[";
+        for (int piece = 0; piece < 50; ++piece)
+            linked += "[p]{u} q\n";
+        linked += "](" + long_url + ") [other](https://example.org/)\n";
+        const std::vector<swiftedit::MarkdownBlock> shared = swiftedit::parse_markdown(linked);
+        const char *storage = nullptr;
+        std::size_t pieces = 0;
+        bool one_storage = true, other_own = false;
+        for (const swiftedit::MarkdownBlock &block : shared) {
+            for (const swiftedit::MarkdownSpan &span : block.spans) {
+                if (span.url == long_url) {
+                    ++pieces;
+                    if (storage == nullptr)
+                        storage = span.url.view().data();
+                    one_storage = one_storage && span.url.view().data() == storage;
+                } else if (span.url == "https://example.org/")
+                    other_own = span.url.view().data() != storage;
+            }
+        }
+        check(pieces > 50 && one_storage, "Every span of a link shares its one stored destination");
+        check(other_own, "Another link has its own destination");
         std::cout << "Markdown inert presentation tests passed.\n";
         return 0;
     } catch (const std::exception &failure) {

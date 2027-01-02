@@ -2,14 +2,19 @@
 dist/
 work/
 *.user
-gui_forms/
 .ccache/
 __pycache__/
+# The workspace layout (harness.toml, source_dir "."): the devkit harness
+# (harness.lock), the prebuilt GUI.Forms SDK and CI state sit inside this checkout.
+/.devkit/
+/.sdk/
+# The macOS cross build's GUI.Forms tools and their harness (.github/actions/macos-cross).
+/gui_forms/
 /template_harness/
 /notes/
 /notes-*/
 /projects/
 /.ci/
 
-# template_harness restores its pinned tools under the workspace (harness/restore_local.py, windows_toolchain.py).
+# The devkit harness restores its pinned tools under the workspace (harness/restore_local.py, windows_toolchain.py).
 .toolchain/

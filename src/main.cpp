@@ -2,6 +2,7 @@
 #include "main_window_form.hpp"  // generated from forms/main_window.form
 #include "new_window.hpp"
 #include "swiftedit_theme.hpp"     // generated from themes/swiftedit
+#include <exception>
 #include <iostream>
 #include <string>
 #ifdef __linux__

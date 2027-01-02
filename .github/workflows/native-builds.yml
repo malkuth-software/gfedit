@@ -1,4 +1,13 @@
 name: Build cross-platform SwiftEdit
+# SwiftEdit's release gate against the prebuilt GUI.Forms SDK, in the
+# devkit's form (gui_forms_devkit .github/workflows/build.yml; Pocket Library's
+# applications.yml is the worked example): the harness at harness.lock's
+# commit (.devkit/), devkit.toml's GUI.Forms pin resolved to one green build
+# (harness/harness/resolve_gui_forms.py), that build's SDK at
+# .sdk/gui-forms-sdk and its C++ runtime, and the devkit's build guard, which
+# stops a configure that would compile GUI.Forms. Nothing of GUI.Forms is
+# compiled here. macOS is compiled on the NUC against the macOS SDK
+# (.github/actions/macos-cross) and only packaged on a Mac.
 on:
   push:
     branches: [main]
@@ -26,21 +35,27 @@ permissions:
 concurrency:
   group: native-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# Runners: a Linux x64 job runs on the self-hosted NUC (the label in the org
+# variable LINUX_X64_RUNNER) for a same-repository event, and on GitHub's
+# ubuntu-24.04 for a fork's pull request or while the variable is unset.
+# Publication stays GitHub-hosted, as the devkit's release does.
 jobs:
   prepare:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         id: checkout
       - name: Test publication and installer contracts
         run: |
           python3 -B -m unittest discover -s tests -p test_publication.py
           python3 -B -m unittest discover -s tests -p test_package_imports.py
           python3 -B -m unittest discover -s tests -p test_windows_targets.py
+          python3 -B -m unittest discover -s tests -p test_resolved_record.py
       # The std:: weak-spots S1 rules with their shrink-only allowance
       # (tools/std_rules.toml).
       - name: Check the standard-library rules
@@ -58,11 +73,11 @@ jobs:
       fail-fast: false
       # windows-arm64 (aarch64-pc-windows-msvc on windows-11-arm; owner,
       # 2026-12-05, the windows-arm64 study D7) on checkpoint pull requests
-      # and dispatches that publish nothing, until it is green; it continues on error and
-      # needs a GUI.Forms pin (ci/dependencies.json) that builds the target.
+      # and dispatches that publish nothing, until it is green; it continues
+      # on error and needs a resolved GUI.Forms build that publishes the target.
       matrix:
-        include: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.publish != true) || startsWith(github.head_ref, 'checkpoint/')) && '[{"runner":"windows-2022","platform":"windows-x64","shell":"bash"},{"runner":"macos-15","platform":"macos-arm64","shell":"bash"},{"runner":"ubuntu-24.04","platform":"linux-x64","shell":"bash"},{"runner":"ubuntu-24.04-arm","platform":"linux-arm64","shell":"bash"},{"runner":"windows-11-arm","platform":"windows-arm64","shell":"bash"}]' || '[{"runner":"windows-2022","platform":"windows-x64","shell":"bash"},{"runner":"macos-15","platform":"macos-arm64","shell":"bash"},{"runner":"ubuntu-24.04","platform":"linux-x64","shell":"bash"},{"runner":"ubuntu-24.04-arm","platform":"linux-arm64","shell":"bash"}]') }}
-    runs-on: ${{ matrix.runner }}
+        include: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.publish != true) || startsWith(github.head_ref, 'checkpoint/')) && '[{"runner":"windows-2022","platform":"windows-x64","shell":"bash"},{"runner":"ubuntu-24.04","platform":"linux-x64","shell":"bash"},{"runner":"ubuntu-24.04-arm","platform":"linux-arm64","shell":"bash"},{"runner":"windows-11-arm","platform":"windows-arm64","shell":"bash"}]' || '[{"runner":"windows-2022","platform":"windows-x64","shell":"bash"},{"runner":"ubuntu-24.04","platform":"linux-x64","shell":"bash"},{"runner":"ubuntu-24.04-arm","platform":"linux-arm64","shell":"bash"}]') }}
+    runs-on: ${{ matrix.runner == 'ubuntu-24.04' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || matrix.runner }}
     continue-on-error: ${{ matrix.platform == 'windows-arm64' }}
     timeout-minutes: 60
     defaults:
@@ -70,212 +85,88 @@ jobs:
         shell: ${{ matrix.shell }}
     env:
       SWIFTEDIT_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-      # The Windows target (GUI.Forms' own_runtime.py and toolchain file read it); empty but for windows-arm64.
+      # The Windows target (GUI.Forms' own_runtime.py and toolchain file read it).
       HARNESS_WINDOWS_ARCH: ${{ matrix.platform == 'windows-arm64' && 'arm64' || '' }}
-      CC: clang
-      CXX: clang++
-      OBJCXX: clang++
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      # Windows builds with the tools template_harness pins (harness/
-      # windows_toolchain.json: LLVM 23.1.7's, CMake's, Ninja's and ccache's own
-      # release archives, checked by sha256), restored onto PATH by its
-      # windows-tools action from the checkout prepare_dependencies.py makes at
-      # template_harness/; every step runs on the runner's Git Bash.
-      - uses: actions/setup-python@v5
-        if: runner.os == 'Windows'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/swiftedit-setup
+        id: setup
         with:
-          python-version: '3.12'
-      - name: Fetch pinned providers and import verified GUI.Forms cache on Windows
-        if: runner.os == 'Windows'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Git sees the checkouts' LF files as clean.
-          git config --global core.autocrlf false
-          python -B tools/prepare_dependencies.py --platform ${{ matrix.platform }} --restore-cache --fetch-only
-      - name: Restore the pinned Windows tools
-        if: runner.os == 'Windows'
-        uses: ./template_harness/.github/actions/windows-tools
-        env:
-          HARNESS_WORKSPACE: ${{ github.workspace }}
-          HARNESS_PROJECT: ${{ github.workspace }}/template_harness/projects/swiftedit.toml
-      # Our own LLVM package (harness/pinned_toolchain.py: llvm-23.1.7-gf1-macos-arm64 from
-      # malkuth-software/toolchain-cache, pinned by SHA-256 in harness/toolchain.lock),
-      # from actions/cache keyed on its SHA-256: fetched only on a miss.
-      - name: Key the pinned toolchain cache
-        id: pinned-toolchain-key
-        if: runner.os == 'macOS'
-        run: python3 "template_harness/harness/pinned_toolchain.py" cache-key --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        id: pinned-toolchain
-        if: steps.pinned-toolchain-key.outputs.key != ''
-        with:
-          path: ${{ steps.pinned-toolchain-key.outputs.path }}
-          key: ${{ steps.pinned-toolchain-key.outputs.key }}
-      - name: Install macOS LLVM 23
-        if: runner.os == 'macOS'
-        run: |
-          brew install cmake ninja ccache zstd
-          prefix=$(python3 "template_harness/harness/pinned_toolchain.py" path --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain")
-          echo "$prefix/bin" >> "$GITHUB_PATH"
-          # Upstream clang finds no SDK by itself (Homebrew's had a config file for it);
-          # CMake builds that name one (llvm.cmake: the newest 15.x) override this.
-          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
-          echo "GUI_FORMS_LLVM_RUNTIME=$PWD/.build/toolchain/llvm-23.1.7-macos14" >> "$GITHUB_ENV"
-      - uses: actions/cache/save@v4
-        if: steps.pinned-toolchain-key.outputs.key != '' && steps.pinned-toolchain.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
-        with:
-          path: ${{ steps.pinned-toolchain-key.outputs.path }}
-          key: ${{ steps.pinned-toolchain-key.outputs.key }}
-      # The pinned LLVM (harness/linux_llvm.py), trimmed to what builds read, from
-      # actions/cache keyed on the archive's sha256 and the trim recipe: a job
-      # downloads the 1.2 GB archive only on a miss, and install reuses a hit
-      # only when its tree digest checks.
-      - name: Key the pinned LLVM cache
-        id: linux-llvm-key
-        if: runner.os == 'Linux'
-        run: |
-          echo "HARNESS_TOOLCHAIN_CACHE=$RUNNER_TEMP/linux-llvm" >> "$GITHUB_ENV"
-          python3 template_harness/harness/linux_llvm.py cache-key --cache "$RUNNER_TEMP/linux-llvm" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        id: linux-llvm
-        if: runner.os == 'Linux'
-        with:
-          path: ${{ steps.linux-llvm-key.outputs.path }}
-          key: ${{ steps.linux-llvm-key.outputs.key }}
-      - name: Install Linux LLVM 23 and native libraries
-        if: runner.os == 'Linux'
-        run: |
-          python3 template_harness/harness/linux_llvm.py install
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build generate-ninja ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libatk1.0-dev libatk-bridge2.0-dev xvfb xauth patchelf dpkg-dev
-          echo /usr/lib/llvm-23/bin >> "$GITHUB_PATH"
-      - uses: actions/cache/save@v4
-        if: (runner.os == 'Linux') && steps.linux-llvm-key.outputs.key != '' && steps.linux-llvm.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
-        with:
-          path: ${{ steps.linux-llvm-key.outputs.path }}
-          key: ${{ steps.linux-llvm-key.outputs.key }}
-      - name: Fetch pinned providers and import verified GUI.Forms cache
+          platform: ${{ matrix.platform }}
+          save-packages: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      # devkit.toml's pin (major, version floor and revision floor) to the newest
+      # green GUI.Forms build: its record is .ci/gui_forms-resolved.json.
+      - name: Resolve GUI.Forms
+        run: python -B "$DEVKIT_HARNESS/resolve_gui_forms.py" resolve --devkit devkit.toml --workspace .
+      # The SDK at the fixed .sdk/gui-forms-sdk, and the build's runtime asset
+      # when it has one; then the runtime is verified, and built only when
+      # none verifies (Windows links its runtime from the own runtime below).
+      - name: Fetch the SDK and the runtime
+        run: python -B "$DEVKIT_HARNESS/resolve_gui_forms.py" fetch --platform ${{ matrix.platform }} --workspace .
+      - name: Verify the runtime, or build it
         if: runner.os != 'Windows'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -B tools/prepare_dependencies.py --platform ${{ matrix.platform }} --restore-cache --fetch-only
-      # GUI.Forms links the harness's static LLVM 23.1.7 runtime on Linux (one
-      # module, GUI.Forms 2026-11-15; gui_forms/cmake/llvm.cmake refuses a
-      # build without GUI_FORMS_LLVM_RUNTIME): restore it, or build it with the
-      # pinned LLVM 23.1.7 release archive's clang, as GUI.Forms' own CI does.
-      - name: Select the Linux LLVM runtime
-        id: linux-runtime
-        if: runner.os == 'Linux'
+        run: python -B "$DEVKIT_HARNESS/restore_local.py" runtime --platform ${{ matrix.platform }}
+      - name: Name the resolved revision
+        id: resolved
         run: |
-          directory="$(python3 template_harness/harness/linux_runtime_manifest.py --directory-name)"
-          echo "GUI_FORMS_LLVM_RUNTIME=$PWD/.build/toolchain/$directory" >> "$GITHUB_ENV"
-          echo "directory=$directory" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
-        if: runner.os == 'Linux'
-        with:
-          path: .build/toolchain/${{ steps.linux-runtime.outputs.directory }}
-          key: linux-llvm-runtime-v1-${{ steps.linux-runtime.outputs.directory }}-${{ hashFiles('template_harness/harness/build_linux_runtimes.py', 'template_harness/harness/linux_runtime_manifest.py') }}
-      - name: Build the static Linux LLVM runtime
-        if: runner.os == 'Linux'
-        run: |
-          if [ ! -f "$GUI_FORMS_LLVM_RUNTIME/runtime-manifest.json" ]; then
-            python3 template_harness/harness/build_linux_runtimes.py --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$GUI_FORMS_LLVM_RUNTIME" --jobs 4
-          fi
-          python3 template_harness/harness/linux_runtime_manifest.py "$GUI_FORMS_LLVM_RUNTIME"
-      # No GUI.Forms release publishes the macOS 14 runtime for a checkpoint
-      # commit (only tested main builds publish one): build it with the harness,
-      # as GUI.Forms' own CI does, when the restore above found none.
-      - name: Build the macOS 14 LLVM runtime when none was restored
-        if: runner.os == 'macOS'
-        run: |
-          if [ ! -f "$GUI_FORMS_LLVM_RUNTIME/runtime-manifest.json" ]; then
-            python3 template_harness/harness/build_macos_runtimes.py --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$GUI_FORMS_LLVM_RUNTIME" --jobs 4
-          fi
-          python3 template_harness/harness/macos_runtime_manifest.py "$GUI_FORMS_LLVM_RUNTIME"
-      - name: Identify the shared compiler and SDK contract
-        id: compiler
-        run: python -B gui_forms/tools/compiler_identity.py
-      # Windows builds x86_64-pc-windows-msvc on STXlib's own runtime, as
-      # GUI.Forms 1.0.6 does (no MinGW runtime, Visual C++ tools or Windows
-      # SDK): GUI.Forms' tools/own_runtime.py builds static libc++ 23.1.7 and
-      # STXlib's C and Windows runtime from the STXlib commit its stx pin
-      # names, and sets the toolchain's three locations in the environment,
-      # which the SDK build and SwiftEdit's configure read. Cached per pin and
-      # recipe, with the key GUI.Forms' CI uses.
-      - uses: actions/cache/restore@v4
+          python -c 'import json; r = json.load(open(".ci/gui_forms-resolved.json"))["revision"]; print("revision=" + r); print("short=" + r[:12])' >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/windows-own-runtime
         id: own-runtime
         if: runner.os == 'Windows'
         with:
-          path: .ci/own-runtime
-          key: gui-own-runtime-v1-${{ steps.compiler.outputs.identity }}-${{ hashFiles('gui_forms/stx.lock', 'gui_forms/tools/own_runtime.py', 'gui_forms/cmake/llvm-windows-msvc.cmake', 'gui_forms/cmake/llvm-windows-msvc-own.cmake') }}
-      - name: Build STXlib's own runtime and libc++ for the Windows target
-        id: own-runtime-build
-        if: runner.os == 'Windows'
-        run: python gui_forms/tools/own_runtime.py build --out .ci/own-runtime --jobs 4 --github-env
-      - uses: actions/cache/save@v4
-        if: steps.own-runtime-build.outcome == 'success' && steps.own-runtime.outputs.cache-hit != 'true'
-        with:
-          path: .ci/own-runtime
-          key: ${{ steps.own-runtime.outputs.cache-primary-key }}
-      - uses: actions/cache/restore@v4
+          revision: ${{ steps.resolved.outputs.revision }}
+          arch: ${{ matrix.platform == 'windows-arm64' && 'arm64' || 'x64' }}
+      # SwiftEdit's own objects (the SDK is prebuilt): restored and saved
+      # separately, so the save runs right after a successful compile.
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: objects
         with:
           path: .ccache
-          key: swiftedit-llvm23-v1-${{ matrix.platform }}-${{ steps.compiler.outputs.identity }}-${{ hashFiles('ci/dependencies.json', 'CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'src/**', 'tests/**', 'tools/**', 'third_party/**', '.github/workflows/native-builds.yml') }}
+          key: swiftedit-objects-v2-${{ matrix.platform }}-${{ steps.setup.outputs.identity }}-${{ steps.resolved.outputs.short }}-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'src/**', 'tests/**', 'forms/**', 'controls/**', 'themes/**', 'third_party/**') }}
           restore-keys: |
-            swiftedit-llvm23-v1-${{ matrix.platform }}-${{ steps.compiler.outputs.identity }}-
-            swiftedit-llvm23-v1-${{ matrix.platform }}-
-      - name: Configure compiler cache
-        run: |
-          cache_base="$PWD"
-          if [ "$RUNNER_OS" = Windows ]; then
-            # As Windows programs read it (D:/a/x), not as Git Bash spells it (/d/a/x).
-            cache_base="$(pwd -W)"
-          fi
-          cache_dir="$cache_base/.ccache"
-          echo "CCACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
-          echo "CCACHE_BASEDIR=$cache_base" >> "$GITHUB_ENV"
-          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
-          export CCACHE_DIR="$cache_dir"
-          ccache --max-size=900M
-          ccache --zero-stats
-      - name: Build public installed dependencies
-        id: dependencies
-        run: python -B tools/prepare_dependencies.py --platform ${{ matrix.platform }} --jobs 4
+            swiftedit-objects-v2-${{ matrix.platform }}-${{ steps.setup.outputs.identity }}-${{ steps.resolved.outputs.short }}-
+            swiftedit-objects-v2-${{ matrix.platform }}-${{ steps.setup.outputs.identity }}-
+      # The build guard runs at the end of the configure and before the first
+      # compile (harness/harness/cmake/DevkitBuildGuard.cmake): a build that
+      # would compile GUI.Forms or miss the SDK stops here, saying why.
       - name: Compile SwiftEdit
         id: compile
-        run: ${{ inputs.run_tests && runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -B tools/Build-Native.py --platform ${{ matrix.platform }} ${{ !inputs.run_tests && '--build-only' || '' }} --jobs 4
-      # The build read only the own runtime: its #include search list, every
-      # link command and link map, and every program's and DLL's imports
-      # (Windows system DLLs and ucrtbase only).
+        env:
+          SWIFTEDIT_TOOLCHAIN_FILE: ${{ steps.own-runtime.outputs.toolchain }}
+          SWIFTEDIT_TOOLCHAIN_OPTIONS: ${{ steps.own-runtime.outputs.cmake-options }}
+        run: |
+          ccache --zero-stats
+          ${{ inputs.run_tests && runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -B tools/Build-Native.py --platform ${{ matrix.platform }} ${{ !inputs.run_tests && '--build-only' || '' }} --jobs 4
+      # Every Windows compile and link is on STXlib's own runtime: GUI.Forms'
+      # own_runtime.py evidence reads the include search list, the link
+      # commands and maps and every DLL's imports, and fails on any MinGW,
+      # Visual C++ or Windows SDK header or library.
       - name: Prove the Windows build read only the own runtime
         if: runner.os == 'Windows'
-        run: python gui_forms/tools/own_runtime.py evidence --build .build/native-${{ matrix.platform }}/app --dlls .build/native-${{ matrix.platform }}/app
+        run: python -B .ci/gui_forms-tools/tools/own_runtime.py evidence --build .build/native-${{ matrix.platform }}/app --dlls .build/native-${{ matrix.platform }}/app
       - name: Report compiler cache statistics
         if: always()
         run: |
           ccache --show-stats --verbose
           mkdir -p .build
           ccache --print-stats > .build/compiler-cache.txt
-      - uses: actions/cache/save@v4
-        if: always() && steps.dependencies.outcome == 'success' && steps.objects.outputs.cache-hit != 'true'
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: always() && steps.compile.outcome == 'success' && steps.objects.outputs.cache-hit != 'true'
         with:
           path: .ccache
           key: ${{ steps.objects.outputs.cache-primary-key }}
-      # Compile-only release CI (2026-11-17): package without ctest or the benchmarks.
-      - name: Package Windows or macOS
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' && (runner.os != 'Linux') }}
+      # Compile-only release CI (2026-11-17): package without ctest or the
+      # benchmarks. The packagers read GUI.Forms' notices and fonts from the
+      # SDK and record the resolved GUI.Forms build (tools/resolved_record.py).
+      - name: Package Windows
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && (runner.os == 'Windows') }}
         run: python -B tools/Build-Native.py --platform ${{ matrix.platform }} --package-only --installers
       - name: Package Linux with an owned virtual display
         if: ${{ !cancelled() && steps.compile.outcome == 'success' && (runner.os == 'Linux') }}
         run: xvfb-run -a python -B tools/Build-Native.py --platform ${{ matrix.platform }} --package-only --installers
       - name: Upload platform dogfood download
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: SwiftEdit-${{ matrix.platform }}
           path: .build/native-${{ matrix.platform }}/app/dist/*
@@ -283,50 +174,176 @@ jobs:
           compression-level: 0
       - name: Preserve native test and package diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: native-evidence-${{ matrix.platform }}
           path: |
             .build/compiler-cache.txt
+            .ci/gui_forms-resolved.json
+            .build/native-${{ matrix.platform }}/app/CMakeFiles/CMakeConfigureLog.yaml
             .build/native-${{ matrix.platform }}/app/Testing/Temporary/
-            .build/native-${{ matrix.platform }}/app-sanitize/Testing/Temporary/
-            .build/native-${{ matrix.platform }}/app/mac-package-*/startup.log
-            .build/native-${{ matrix.platform }}/app/mac-package-*/idle-stack*.txt
             .build/native-${{ matrix.platform }}/app/native-visual-*/*.png
-            .build/native-${{ matrix.platform }}/app/terminal-end-evidence/summary.txt
-            .build/native-${{ matrix.platform }}/app/terminal-end-evidence/receipt.json
-            .build/native-${{ matrix.platform }}/app/terminal-end-evidence/fixtures/samples.csv
-            .build/native-${{ matrix.platform }}/app/search-evidence/summary.txt
-            .build/native-${{ matrix.platform }}/app/search-evidence/receipt.json
-            .build/native-${{ matrix.platform }}/app/search-evidence/fixtures/samples.csv
-            .build/native-${{ matrix.platform }}/app/text-copy-evidence/summary.txt
-            .build/native-${{ matrix.platform }}/app/text-copy-evidence/receipt.json
-            .build/native-${{ matrix.platform }}/app/text-copy-evidence/fixtures/samples.csv
-            .build/native-${{ matrix.platform }}/app/navigation-evidence/summary.txt
-            .build/native-${{ matrix.platform }}/app/navigation-evidence/receipt.json
-            .build/native-${{ matrix.platform }}/app/navigation-evidence/fixtures/samples.csv
+          if-no-files-found: ignore
+  # macos-arm64, compiled on the NUC against the macOS SDK the resolved build
+  # publishes (the coordinator, 2026-12-29), with the linux-x64 SDK's
+  # build-time tools (the form, control and theme compilers run here;
+  # GUI_FORMS_HOST_TOOLS_DIR). The Mac below only packages what this built.
+  macos-build:
+    needs: prepare
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    env:
+      SWIFTEDIT_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/swiftedit-setup
+        id: setup
+        with:
+          platform: linux-x64
+          linux-profile: consumer
+      - name: Resolve GUI.Forms
+        run: python -B "$DEVKIT_HARNESS/resolve_gui_forms.py" resolve --devkit devkit.toml --workspace .
+      # The linux-x64 SDK first, kept beside for its build-time tools; then the
+      # macos-arm64 SDK at the fixed .sdk/gui-forms-sdk, which the build links.
+      - name: Fetch the host tools and the macOS SDK
+        run: |
+          python -B "$DEVKIT_HARNESS/resolve_gui_forms.py" fetch --platform linux-x64 --workspace .
+          rm -rf .build/host-sdk
+          mkdir -p .build
+          mv .sdk/gui-forms-sdk .build/host-sdk
+          python -B "$DEVKIT_HARNESS/resolve_gui_forms.py" fetch --platform macos-arm64 --workspace .
+      - name: Name the resolved revision
+        id: resolved
+        run: |
+          python -c 'import json; r = json.load(open(".ci/gui_forms-resolved.json"))["revision"]; print("revision=" + r); print("short=" + r[:12])' >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/macos-cross
+        id: cross
+        with:
+          revision: ${{ steps.resolved.outputs.revision }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: objects
+        with:
+          path: .ccache
+          key: swiftedit-objects-v2-macos-arm64-cross-${{ steps.setup.outputs.identity }}-${{ steps.resolved.outputs.short }}-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'src/**', 'tests/**', 'forms/**', 'controls/**', 'themes/**', 'third_party/**') }}
+          restore-keys: |
+            swiftedit-objects-v2-macos-arm64-cross-${{ steps.setup.outputs.identity }}-${{ steps.resolved.outputs.short }}-
+            swiftedit-objects-v2-macos-arm64-cross-${{ steps.setup.outputs.identity }}-
+      # Through the fixed root (SWIFTEDIT_ROOT, /tmp/macos-nuc/src), so the
+      # paths the tree records are the ones the Mac unpacks to. The cross
+      # options name their toolchain file; the linux-x64 SDK's tools run here.
+      - name: Compile SwiftEdit for macOS
+        id: compile
+        env:
+          SWIFTEDIT_TOOLCHAIN_OPTIONS: ${{ steps.cross.outputs.cmake-options }}
+        run: |
+          ccache --zero-stats
+          cd "$SWIFTEDIT_ROOT"
+          python -B tools/Build-Native.py --platform macos-arm64 --build-only --jobs 4 --host-tools .build/host-sdk
+      - name: Report compiler cache statistics
+        if: always()
+        run: ccache --show-stats --verbose
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: always() && steps.compile.outcome == 'success' && steps.objects.outputs.cache-hit != 'true'
+        with:
+          path: .ccache
+          key: ${{ steps.objects.outputs.cache-primary-key }}
+      # What the Mac packages, without objects or static archives
+      # (macos_cross.py pack): the built tree, the SDK (its notices and fonts),
+      # the runtimes, the devkit harness (the unwind check) and the resolved record.
+      - name: Pack the macOS build for the Mac
+        run: >-
+          python -B gui_forms/tools/macos_cross.py pack --out "$RUNNER_TEMP/macos-build.tar"
+          .build/native-macos-arm64/app .sdk/gui-forms-sdk .build/toolchain/llvm-23.1.7-macos14
+          .devkit/harness .ci/gui_forms-resolved.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-build
+          path: ${{ runner.temp }}/macos-build.tar
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 3
+  # The Mac packages what the NUC built: no compiler runs here.
+  macos-package:
+    needs: [prepare, macos-build]
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      SWIFTEDIT_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      # macOS packages use the macOS 15 SDK's tools (owner ruling, 2026-12-04);
+      # name Xcode 16.4 explicitly, as the image's default may move.
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      # Nothing here compiles: a step that names a compiler fails.
+      CC: /usr/bin/false
+      CXX: /usr/bin/false
+      OBJCXX: /usr/bin/false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-build
+          path: ${{ runner.temp }}/macos-build
+      - name: Unpack the build host's tree at the fixed root
+        run: |
+          tar -xf "$RUNNER_TEMP/macos-build/macos-build.tar"
+          mkdir -p /tmp/macos-nuc
+          ln -sfn "$PWD" /tmp/macos-nuc/src
+          echo "SWIFTEDIT_LLVM_RUNTIME=$PWD/.build/toolchain/llvm-23.1.7-macos14" >> "$GITHUB_ENV"
+          echo "DEVKIT_HARNESS=$PWD/.devkit/harness/harness" >> "$GITHUB_ENV"
+      # Every linked Mach-O must list each function offset once in its
+      # __unwind_info (harness/harness/check_unwind_unique.py,
+      # harness/docs/patched-linker.md).
+      - name: Check the macOS unwind tables
+        run: python -B "$DEVKIT_HARNESS/check_unwind_unique.py" .build/native-macos-arm64/app
+      - name: Package macOS
+        run: |
+          brew install cmake
+          python -B tools/Package-Mac.py --build .build/native-macos-arm64/app --sdk .sdk --installer
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: SwiftEdit-macos-arm64
+          path: .build/native-macos-arm64/app/dist/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Preserve package diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-evidence-macos-arm64
+          path: |
+            .build/native-macos-arm64/app/mac-package-*/startup.log
+            .build/native-macos-arm64/app/mac-package-*/idle-stack*.txt
           if-no-files-found: ignore
 
   # The one check branch protection requires: it always reports, and passes
-  # only when the preparation and every native build, test and package job did.
+  # only when the preparation, every native job and the macOS build and
+  # package did.
   summary:
     name: SwiftEdit checks
-    needs: [prepare, native]
+    needs: [prepare, native, macos-build, macos-package]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 5
     steps:
       - name: Require the preparation and every native job to pass
         env:
           PREPARE_RESULT: ${{ needs.prepare.result }}
           NATIVE_RESULT: ${{ needs.native.result }}
+          MACOS_BUILD_RESULT: ${{ needs.macos-build.result }}
+          MACOS_PACKAGE_RESULT: ${{ needs.macos-package.result }}
         run: |
-          echo "prepare: $PREPARE_RESULT; native: $NATIVE_RESULT"
+          echo "prepare: $PREPARE_RESULT; native: $NATIVE_RESULT; macos-build: $MACOS_BUILD_RESULT; macos-package: $MACOS_PACKAGE_RESULT"
           test "$PREPARE_RESULT" = success
           test "$NATIVE_RESULT" = success
+          test "$MACOS_BUILD_RESULT" = success
+          test "$MACOS_PACKAGE_RESULT" = success
 
   release:
     name: Publish validated cross-platform release
-    needs: [prepare, native]
+    needs: [prepare, native, macos-package]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     concurrency:
@@ -335,7 +352,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@v4
         with:
           pattern: SwiftEdit-*

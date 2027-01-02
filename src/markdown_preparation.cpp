@@ -1,5 +1,6 @@
 #include "markdown_preparation.hpp"
 #include "display.hpp"
+#include <exception>
 #include <stdexcept>
 #include <utility>
 

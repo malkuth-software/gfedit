@@ -1,0 +1,104 @@
+# macOS from the Linux build host, for SwiftEdit against the prebuilt SDK
+# (the coordinator, 2026-12-29: macOS app code builds on the NUC, cross-
+# compiled against the macOS SDK, and only packages on a Mac; GUI.Forms'
+# owner ruling of 2026-12-23 for its own macOS targets). GUI.Forms' own
+# tools/macos_cross.py at the resolved revision, with GUI.Forms checked out at
+# gui_forms/ beside template_harness/ at that revision's harness.lock (sources
+# and tools only: nothing of GUI.Forms is compiled), prepares the cross build
+# the way GUI.Forms' CI does, with the workspace as its root (the fixed root
+# /tmp/macos-nuc/src names it, macos_cross.py link): STXlib at the commit GUI.Forms' stx pin
+# names, the pinned gf1 ld64.lld for linux-x64, and STXlib's macOS runtimes
+# from its generated declarations at .build/toolchain/llvm-23.1.7-macos14,
+# from an Actions cache keyed by what they depend on (the Go method,
+# CrossCompileOSX policy amendment 4: no Apple header, stub, module data or
+# library is read on the NUC). Run after the swiftedit-setup action with
+# platform linux-x64, which puts the pinned Linux LLVM on PATH.
+#
+# Output `cmake-options`: GUI.Forms' configure line for the cross build
+# (tools/toolkit_configure.py toolchain with GUI_FORMS_MACOS_TARGET set: STXlib's
+# cmake/macos-from-linux.cmake and its STXMAC_* settings), the toolchain file
+# included. Afterwards GUI_FORMS_LLVM_RUNTIME and SWIFTEDIT_LLVM_RUNTIME name
+# the runtimes, which the Mac's packaging copies the notices of, and
+# SWIFTEDIT_ROOT and CCACHE_BASEDIR name the fixed root tools/Build-Native.py
+# configures through.
+name: macos cross
+description: Prepare the macos-arm64 cross build on the Linux build host and name its configure options
+inputs:
+  revision:
+    description: the resolved GUI.Forms commit (.ci/gui_forms-resolved.json)
+    required: true
+  jobs:
+    description: parallel jobs for building the runtimes on a cache miss
+    default: '2'
+outputs:
+  cmake-options:
+    description: the cross configure's toolchain file and -D settings
+    value: ${{ steps.options.outputs.cmake-options }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        repository: malkuth-software/gui_forms
+        ref: ${{ inputs.revision }}
+        path: gui_forms
+        persist-credentials: false
+    - name: Read GUI.Forms' harness.lock
+      id: harness-lock
+      shell: bash
+      run: |
+        lock=gui_forms/harness.lock
+        repositories=$(sed -n 's/^repository[[:space:]]*=[[:space:]]*"\([A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]*\)".*$/\1/p' "$lock")
+        commits=$(sed -n 's/^commit[[:space:]]*=[[:space:]]*"\([0-9a-f]\{40\}\)".*$/\1/p' "$lock")
+        if [ -z "$repositories" ] || [ "$(printf '%s\n' "$repositories" | wc -l)" -ne 1 ]; then
+          echo "::error::$lock needs exactly one line repository = \"owner/name\""; exit 1
+        fi
+        if [ -z "$commits" ] || [ "$(printf '%s\n' "$commits" | wc -l)" -ne 1 ]; then
+          echo "::error::$lock needs exactly one line commit = \"<40 lowercase hexadecimal characters>\""; exit 1
+        fi
+        echo "repository=$repositories" >> "$GITHUB_OUTPUT"
+        echo "commit=$commits" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        repository: ${{ steps.harness-lock.outputs.repository }}
+        ref: ${{ steps.harness-lock.outputs.commit }}
+        path: template_harness
+        persist-credentials: false
+    # The runtimes' cache key: the STXlib commit GUI.Forms' stx pin names, the
+    # gf1 ld64.lld's SHA-256 and clang's version (macos_cross.py key).
+    - name: Key the macOS runtimes
+      id: key
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        HARNESS_WORKSPACE: ${{ github.workspace }}
+      run: python -B gui_forms/tools/macos_cross.py key --github-output
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .build/toolchain/llvm-23.1.7-macos14
+        key: swiftedit-macos-cross-runtimes-v1-${{ steps.key.outputs.key }}
+    - name: Prepare the macOS cross build
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        HARNESS_WORKSPACE: ${{ github.workspace }}
+      run: |
+        python -B gui_forms/tools/macos_cross.py prepare --runtimes .build/toolchain/llvm-23.1.7-macos14 \
+          --jobs "${{ inputs.jobs }}" --github-env
+        python -B gui_forms/tools/macos_cross.py link
+        {
+          echo "SWIFTEDIT_LLVM_RUNTIME=/tmp/macos-nuc/src/.build/toolchain/llvm-23.1.7-macos14"
+          # Every tree configures and compiles through the fixed root.
+          echo "SWIFTEDIT_ROOT=/tmp/macos-nuc/src"
+          echo "CCACHE_BASEDIR=/tmp/macos-nuc/src"
+        } >> "$GITHUB_ENV"
+    # macos_cross.py's settings reach $GITHUB_ENV, so this later step reads them.
+    - name: Name the cross build's configure options
+      id: options
+      shell: bash
+      run: |
+        options="$(python -B gui_forms/tools/toolkit_configure.py toolchain | tr '\n' ' ')"
+        options="${options% }"
+        case "$options" in *-DCMAKE_TOOLCHAIN_FILE=*) ;; *) echo "::error::no cross toolchain file in: $options"; exit 1 ;; esac
+        echo "cmake-options=$options" >> "$GITHUB_OUTPUT"
+        echo "cmake-options=$options"

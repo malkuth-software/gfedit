@@ -1,0 +1,66 @@
+# SwiftEdit's project file (the devkit harness's harness/project.py reads it;
+# CI sets HARNESS_PROJECT to it and HARNESS_WORKSPACE to the checkout).
+#
+# SwiftEdit links the prebuilt GUI.Forms SDK devkit.toml resolves to
+# (.sdk/gui-forms-sdk), which carries the stx packages it also links
+# (stx_rtf2md, stx_png), and compiles none of GUI.Forms. The checkout is the
+# workspace root: .devkit/, .sdk/, .build/, .ccache/, .ci/ and .toolchain/
+# sit inside it, ignored by .gitignore.
+
+schema = 1
+
+[project]
+name = "swiftedit"
+repository = "malkuth-software/swiftedit"
+source_dir = "."
+# .build/native-<platform>/app (tools/Build-Native.py)
+build_name = "app"
+# SWIFTEDIT_LLVM_RUNTIME (macOS and Linux: harness/cmake/llvm.cmake). SwiftEdit
+# also reads SWIFTEDIT_RELEASE_VERSION, which no harness tool sets.
+env_prefix = "SWIFTEDIT"
+
+[ci]
+artifact_prefix = "swiftedit-"
+native_workflow = ".github/workflows/native-builds.yml"
+# Matches "native (<runner>, <platform>, <shell>)".
+native_job = "native"
+
+[toolchain]
+# The Windows toolchain GUI.Forms publishes and builds its SDK with.
+repository = "malkuth-software/gui_forms"
+asset_prefix = "gui-forms-toolchain-"
+
+[tests]
+name_prefixes = []
+
+# consumer: building SwiftEdit against the prebuilt SDK on Ubuntu 24.04.
+# programs adds what packaging (the .deb) and its startup check need.
+[linux_packages.consumer]
+packages = [
+    "cmake", "ninja-build", "ccache", "pkg-config",
+    "libx11-dev", "libxext-dev", "libxrandr-dev", "libxcursor-dev", "libxfixes-dev", "libxi-dev",
+    "libatk1.0-dev", "libatk-bridge2.0-dev",
+    "xvfb", "xauth",
+]
+
+[linux_packages.programs]
+extends = "consumer"
+packages = ["patchelf", "dpkg-dev"]
+
+[build]
+configure_variables = []
+
+[cache_manifest]
+profile = "SwiftEdit native Release against the prebuilt GUI.Forms SDK"
+
+[cache_manifest.native_options]
+build_type = "Release"
+cxx_standard = 20
+
+[bootstrap]
+restore = ["toolchain"]
+notes_repository = "malkuth-software/notes"
+notes_branch = "swiftedit"
+projects_repository = "malkuth-software/projects"
+# Needs nothing the restore supplies: the publication-version contract.
+smoke = ["{python}", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_publication.py"]

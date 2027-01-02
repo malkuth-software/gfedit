@@ -1,11 +1,12 @@
 #pragma once
 #include "csv.hpp"
+#include <exception>
 #include <condition_variable>
 #include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <thread>
+#include <stxlib/threads.hpp>
 
 namespace swiftedit {
 struct CsvCalculated {
@@ -51,6 +52,12 @@ private:
         bool operator()() const;
     };
     static void run(CsvCalculator *) noexcept;
+    static void entry(const stxlib::StopSignal &, void *context) noexcept;
+    // The evaluator recurses: up to 32 nesting levels in a formula, three frames each, inside
+    // each of up to 64 cells of a dependency chain (csv.cpp), so about 6,400 frames. The worker's
+    // stack is sized from those two stated bounds, with room for instrumented builds, instead of
+    // the host's default for a secondary thread (512 KiB on macOS).
+    static constexpr std::size_t stack_bytes = 32U * 1024U * 1024U;
     std::mutex mutex_{};
     std::condition_variable changed_{};
     std::optional<Request> pending_{};
@@ -60,6 +67,6 @@ private:
     std::stop_source cancellation_{};
     bool stopping_{};
     // Started after all observed members have been initialized.
-    std::thread worker_{};
+    stxlib::Thread worker_{};
 };
 }

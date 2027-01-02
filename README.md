@@ -28,10 +28,12 @@ editor is included on all three platforms. Builds after v0.3.0 also include the
 command-session CLI on Mac at `SwiftEdit.app/Contents/MacOS/swiftedit-cli`;
 v0.3.0 includes the CLI on Windows and Linux only.
 
-Native CI builds and tests Windows x64, macOS ARM64, Linux x64 and Linux arm64 on code pushes.
-It builds matching public packages from the standalone source revisions in
-`ci/dependencies.json`, importing verified provider compiler caches. After all three native jobs and packaged startup checks
-and installer checks pass, main pushes automatically publish one immutable
+Native CI builds Windows x64, Linux x64 and Linux arm64 on their own runners, and
+macOS ARM64 on the Linux build host against the macOS SDK, packaged on a Mac. Every
+job links the prebuilt SDK of one green GUI.Forms build, which `devkit.toml` pins by
+major and floors and the devkit harness resolves; nothing of GUI.Forms is compiled.
+After every native job and packaged startup and installer check passes,
+main pushes automatically publish one immutable
 release containing all three installers and portable archives. Following
 PlaySuite, the version is selected before building: baseline major/minor plus
 baseline patch + workflow run number. Numbers can skip; reruns keep their version.
@@ -67,39 +69,32 @@ This is not a claim that the full expanded product is finished.
 
 ## Build and run
 
-SwiftEdit follows the standalone GUI.Forms / PlaySuite LLVM 23 build contract.
-The exact GUI.Forms revision and published compiler-cache hashes are recorded
-in `ci/dependencies.json`.
+SwiftEdit links the prebuilt GUI.Forms SDK, as every app of the GUI.Forms devkit
+does. `devkit.toml` pins GUI.Forms by major, a version floor and a revision floor.
+`harness.lock` pins the devkit (gui_forms_devkit), whose harness resolves the pin
+to the newest green GUI.Forms build and unpacks its SDK at `.sdk/gui-forms-sdk`.
+The SDK carries the stx packages SwiftEdit also links (stx_rtf2md, stx_png).
+`.ci/gui_forms-resolved.json` records the build, and every package manifest
+carries its commit. The devkit's build guard stops a configure that would compile
+GUI.Forms.
 
-Install LLVM 23.1.x, CMake 3.25+, Ninja, ccache, Python 3.12+, Git and GitHub CLI.
-Windows uses LLVM's own 23.1.7 windows-msvc release archive (the tools
-template_harness pins in `harness/windows_toolchain.json`); put its `bin` directory on PATH. macOS uses
-Homebrew `llvm@23`, with the provider's verified LLVM runtime for macOS 14.
-Linux uses LLVM 23 and the X11/ATK dependencies listed in the native workflow.
+Install CMake 3.25+, Ninja, ccache, Python 3.12+, Git and GitHub CLI, and check
+the devkit out at `.devkit/` at the commit `harness.lock` pins. Then:
 
 ```sh
-python -B tools/prepare_dependencies.py --platform windows-x64 --restore-cache
-cmake --preset windows-x64
-cmake --build --preset windows-x64
-ctest --preset windows-x64
+python -B .devkit/harness/harness/resolve_gui_forms.py resolve --devkit devkit.toml --workspace .
+python -B .devkit/harness/harness/resolve_gui_forms.py fetch --platform linux-x64 --workspace .
+python -B .devkit/harness/harness/restore_local.py runtime --platform linux-x64
+python -B tools/Build-Native.py --platform linux-x64
 ```
 
-Use `linux-x64`, `linux-arm64` or `macos-arm64` for the other hosts. Preparation checks out the
-pinned GUI.Forms, authenticates its published cache, and builds its SDK with
-its own `tools/build_sdk.py` (the stx packages, stx_rtf2md among them, install
-into the same prefix) with the same toolchain.
-Cache misses compile from pinned source. Integrity failures stop the import.
-The source directory layout matches the provider's cache contract. Provider
-sources stay in ignored directories; SwiftEdit links their exported CMake targets.
-
-On a machine with a shared GUI.Forms lockstep build, set `SWIFTEDIT_LOCKSTEP`
-to its record (for example `D:/malkuth/cache/lockstep/current-windows-x64.json`).
-`prepare_dependencies.py` then only records the record's installed prefix,
-and `tools/Build-Native.py --platform windows-x64` builds and
-tests SwiftEdit in `.build/native-<platform>/app-lockstep`, without native
-window tests and without packaging; packages come only from pinned builds.
-`harness.lock` pins template_harness and must equal the GUI.Forms pin's
-`gui_forms/harness.lock`.
+Use `linux-arm64` the same way. Linux and macOS configure with the harness's
+`harness/cmake/llvm.cmake`. Windows builds on STXlib's own runtime with GUI.Forms'
+`cmake/llvm-windows-msvc.cmake` at the resolved commit: pass it and its options to
+`tools/Build-Native.py` with `--toolchain` and `--cmake-options`, as CI's
+`.github/actions/windows-own-runtime` names them. macOS builds on the Linux build
+host with `.github/actions/macos-cross` and the linux-x64 SDK's build-time tools
+(`--host-tools`).
 The `cli` test runs `tests/cli_tests.ps1` with the first of `pwsh` or
 `powershell` on PATH. Windows PowerShell's default execution policy refuses
 the script, so put PowerShell 7 (`pwsh`) on PATH for local runs, as CI does.

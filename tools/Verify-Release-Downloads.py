@@ -43,7 +43,7 @@ def main() -> None:
         if platform != 'macos-arm64':
             executable_suffix: str = '.exe' if platform == 'windows-x64' else ''
             executable: str
-            for executable in ['SwiftEdit', 'swiftedit-terminal', 'swiftedit-cli']:
+            for executable in ['SwiftEdit', 'swiftedit-terminal']:
                 if executable + executable_suffix not in manifest['files']:
                     raise RuntimeError('Manifest omits executable: ' + executable)
         checked: int = 0
@@ -63,8 +63,7 @@ def main() -> None:
                 if platform == 'macos-arm64':
                     hashes = {
                         'SwiftEdit.app/Contents/MacOS/SwiftEdit': manifest['executable_sha256'],
-                        'SwiftEdit.app/Contents/MacOS/SwiftEdit-terminal': manifest['terminal_sha256'],
-                        'SwiftEdit.app/Contents/MacOS/swiftedit-cli': manifest['cli_sha256']}
+                        'SwiftEdit.app/Contents/MacOS/SwiftEdit-terminal': manifest['terminal_sha256']}
                 else:
                     for name, expected in manifest['files'].items():
                         hashes['SwiftEdit/' + name] = expected

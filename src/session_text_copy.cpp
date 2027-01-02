@@ -1,4 +1,5 @@
 #include "session_text_copy.hpp"
+#include <exception>
 #include <stdexcept>
 #include <condition_variable>
 #include <mutex>

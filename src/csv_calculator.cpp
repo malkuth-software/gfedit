@@ -1,9 +1,24 @@
 #include "csv_calculator.hpp"
+#include <exception>
+#include <new>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace swiftedit {
-CsvCalculator::CsvCalculator() : worker_(run, this) {}
+CsvCalculator::CsvCalculator() {
+    stxlib::OperationResult<stxlib::Thread> started = stxlib::Thread::start(&CsvCalculator::entry, this, stack_bytes);
+    if (started.failed()) {
+        if ((*started.error()).kind() == stxlib::ErrorKind::out_of_memory)
+            throw std::bad_alloc();
+        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again),
+                                "The CSV calculator could not start its thread.");
+    }
+    worker_ = static_cast<stxlib::OperationResult<stxlib::Thread> &&>(started).take_value();
+}
+void CsvCalculator::entry(const stxlib::StopSignal &, void *context) noexcept {
+    run(static_cast<CsvCalculator *>(context));
+}
 CsvCalculator::~CsvCalculator() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -12,8 +27,7 @@ CsvCalculator::~CsvCalculator() {
         pending_.reset();
     }
     changed_.notify_one();
-    if (worker_.joinable())
-        worker_.join();
+    static_cast<void>(worker_.join());
 }
 void CsvCalculator::request(std::shared_ptr<const Csv> table, CellAddress address) {
     std::vector<CellAddress> addresses{address};

@@ -17,8 +17,8 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/gui_forms/cmake/llvm.cmake",
-        "CMAKE_PREFIX_PATH": "${sourceDir}/.build/native-windows-x64/sdk/gui-forms-sdk",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/.devkit/harness/harness/cmake/llvm.cmake",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/.sdk/gui-forms-sdk",
         "CMAKE_C_COMPILER_LAUNCHER": "ccache",
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
         "CMAKE_OBJCXX_COMPILER_LAUNCHER": "ccache",
@@ -28,7 +28,7 @@
         "CCACHE_DIR": "${sourceDir}/.ccache",
         "CCACHE_BASEDIR": "${sourceDir}",
         "CCACHE_COMPILERCHECK": "content",
-        "PATH": "${sourceDir}/.build/native-windows-x64/sdk/gui-forms-sdk/bin;$penv{PATH}"
+        "PATH": "${sourceDir}/.sdk/gui-forms-sdk/bin;$penv{PATH}"
       }
     },
     {
@@ -42,8 +42,8 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/gui_forms/cmake/llvm.cmake",
-        "CMAKE_PREFIX_PATH": "${sourceDir}/.build/native-windows-arm64/sdk/gui-forms-sdk",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/.devkit/harness/harness/cmake/llvm.cmake",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/.sdk/gui-forms-sdk",
         "CMAKE_C_COMPILER_LAUNCHER": "ccache",
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
         "CMAKE_OBJCXX_COMPILER_LAUNCHER": "ccache",
@@ -54,7 +54,7 @@
         "CCACHE_DIR": "${sourceDir}/.ccache",
         "CCACHE_BASEDIR": "${sourceDir}",
         "CCACHE_COMPILERCHECK": "content",
-        "PATH": "${sourceDir}/.build/native-windows-arm64/sdk/gui-forms-sdk/bin;$penv{PATH}",
+        "PATH": "${sourceDir}/.sdk/gui-forms-sdk/bin;$penv{PATH}",
         "HARNESS_WINDOWS_ARCH": "arm64"
       }
     },
@@ -69,8 +69,8 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/gui_forms/cmake/llvm.cmake",
-        "CMAKE_PREFIX_PATH": "${sourceDir}/.build/native-linux-x64/sdk/gui-forms-sdk",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/.devkit/harness/harness/cmake/llvm.cmake",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/.sdk/gui-forms-sdk",
         "CMAKE_C_COMPILER_LAUNCHER": "ccache",
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
         "CMAKE_OBJCXX_COMPILER_LAUNCHER": "ccache",
@@ -93,8 +93,8 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/gui_forms/cmake/llvm.cmake",
-        "CMAKE_PREFIX_PATH": "${sourceDir}/.build/native-linux-arm64/sdk/gui-forms-sdk",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/.devkit/harness/harness/cmake/llvm.cmake",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/.sdk/gui-forms-sdk",
         "CMAKE_C_COMPILER_LAUNCHER": "ccache",
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
         "CMAKE_OBJCXX_COMPILER_LAUNCHER": "ccache",
@@ -117,8 +117,8 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/gui_forms/cmake/llvm.cmake",
-        "CMAKE_PREFIX_PATH": "${sourceDir}/.build/native-macos-arm64/sdk/gui-forms-sdk",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/.devkit/harness/harness/cmake/llvm.cmake",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/.sdk/gui-forms-sdk",
         "CMAKE_C_COMPILER_LAUNCHER": "ccache",
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
         "CMAKE_OBJCXX_COMPILER_LAUNCHER": "ccache",

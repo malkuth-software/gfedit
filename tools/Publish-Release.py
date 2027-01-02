@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from publication_version import project_version
 from release_contract import checked_files, digest
+from resolved_record import one_tapeout
 
 
 def gh(arguments: list[str]) -> str:
@@ -48,15 +49,21 @@ def main() -> None:
     if branch_publication and not current_main(repository, revision):
         print('A newer main revision exists; retaining tested artifacts without publication.')
         return
-    dependencies: dict = json.loads(Path('ci/dependencies.json').read_text(encoding='utf-8'))
     staging: Path = arguments.artifacts / 'publish'
     staging.mkdir(exist_ok=True)
     files: list[str] = []
+    providers: dict[str, str] = {}
+    checked: dict[str, list[Path]] = {}
     platform: str
     for platform in ['windows-x64', 'macos-arm64', 'linux-x64', 'linux-arm64']:
         source: Path = arguments.artifacts / ('SwiftEdit-' + platform)
+        checked[platform], providers[platform] = checked_files(source, platform, revision, version,
+                                                               arguments.installers)
+    # Every platform linked one GUI.Forms build (the resolved record).
+    one_tapeout(providers)
+    for platform in checked:
         item: Path
-        for item in checked_files(source, platform, revision, version, dependencies, arguments.installers):
+        for item in checked[platform]:
             name: str = platform + '-manifest.json' if item.suffix == '.json' else item.name
             target: Path = staging / name
             shutil.copy2(item, target)

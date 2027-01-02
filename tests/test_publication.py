@@ -52,8 +52,11 @@ class PublicationTests(unittest.TestCase):
         return path, manifest
 
     def check(self, root: Path) -> list[Path]:
-        return checked_files(root, 'windows-x64', 'a' * 40, '0.3.50',
-                             {'revision': 'toolkit'}, True)
+        files: list[Path]
+        provider: str
+        files, provider = checked_files(root, 'windows-x64', 'a' * 40, '0.3.50', True)
+        self.assertEqual(provider, 'toolkit')
+        return files
 
     def test_complete_release_and_tampered_installer(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -81,6 +84,11 @@ class PublicationTests(unittest.TestCase):
                 self.check(root)
             path, manifest = self.fixture(root)
             manifest['release_version'] = '0.3.49'
+            path.write_text(json.dumps(manifest))
+            with self.assertRaises(RuntimeError):
+                self.check(root)
+            path, manifest = self.fixture(root)
+            manifest['sdk']['platform'] = 'linux-x64'
             path.write_text(json.dumps(manifest))
             with self.assertRaises(RuntimeError):
                 self.check(root)
