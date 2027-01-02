@@ -1,5 +1,6 @@
 #pragma once
 #include "markdown.hpp"
+#include <exception>
 #include <condition_variable>
 #include <mutex>
 #include <optional>

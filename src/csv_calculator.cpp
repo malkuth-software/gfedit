@@ -1,4 +1,5 @@
 #include "csv_calculator.hpp"
+#include <exception>
 #include <new>
 #include <stdexcept>
 #include <system_error>

@@ -1,5 +1,6 @@
 #pragma once
 #include "csv.hpp"
+#include <exception>
 #include <condition_variable>
 #include <deque>
 #include <memory>
